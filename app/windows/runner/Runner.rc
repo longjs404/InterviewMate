@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.longjs" "\0"
-            VALUE "FileDescription", "interviewmate" "\0"
+            VALUE "CompanyName", "longjs" "\0"
+            VALUE "FileDescription", "InterviewMate interview and meeting interpreter" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "interviewmate" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.longjs. All rights reserved." "\0"
-            VALUE "OriginalFilename", "interviewmate.exe" "\0"
-            VALUE "ProductName", "interviewmate" "\0"
+            VALUE "InternalName", "InterviewMate" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 longjs" "\0"
+            VALUE "OriginalFilename", "InterviewMate.exe" "\0"
+            VALUE "ProductName", "InterviewMate" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

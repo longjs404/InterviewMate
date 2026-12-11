@@ -51,6 +51,25 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  switch (message) {
+    case WM_CLOSE:
+      // 设置了“关闭时最小化到托盘”：隐藏窗口，告诉 Dart（im_native.dll）
+      if (::GetPropW(hwnd, L"IM_CLOSE_TO_TRAY") != nullptr) {
+        ::ShowWindow(hwnd, SW_HIDE);
+        HMODULE native = ::GetModuleHandleW(L"im_native.dll");
+        if (native != nullptr) {
+          using RunnerEvent = void (*)(int32_t);
+          auto fn = reinterpret_cast<RunnerEvent>(::GetProcAddress(native, "im_runner_event"));
+          if (fn != nullptr) fn(1);
+        }
+        return 0;
+      }
+      break;
+    case WM_APP + 0x101:
+      // 共享屏幕时隐藏控制面板（im_native.dll 发来，在窗口所属线程里设置）
+      ::SetWindowDisplayAffinity(hwnd, wparam != 0 ? 0x00000011 : WDA_NONE);
+      return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
