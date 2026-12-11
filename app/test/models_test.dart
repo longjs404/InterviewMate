@@ -12,6 +12,7 @@ import 'package:interviewmate/core/live_state.dart';
 import 'package:interviewmate/core/paths.dart';
 import 'package:interviewmate/core/settings.dart';
 import 'package:interviewmate/llm/llm.dart';
+import 'package:interviewmate/llm/local_llm.dart';
 import 'package:interviewmate/models/catalog.dart';
 import 'package:path/path.dart' as p;
 
@@ -120,4 +121,35 @@ void main() {
     expect(out.map((e) => e.trans).join(), matches(RegExp('[A-Za-z]{3,}')));
     await ctl.shutdown();
   }, skip: _skip(['sensevoice', 'hy-mt3-1.8b-q4'], 'zh.wav'), timeout: const Timeout(Duration(minutes: 5)));
+
+  test('本地小模型 Qwen3.5 2B（llama.cpp 支持 qwen35 结构）：没有大模型时给出英文提示', () async {
+    final m = modelById('qwen3.5-2b-q4')!;
+    final llm = LocalLlm();
+    final sw = Stopwatch()..start();
+    await llm.load(ModelStore(_models!).file(m, m.files.first.name), gpu: false);
+    final loadS = sw.elapsedMilliseconds / 1000;
+    sw.reset();
+    final buf = StringBuffer();
+    await for (final d in llm.chat([
+      {'role': 'system', 'content': 'You help a non-native speaker in a job interview. Reply in English only, at most two short sentences.'},
+      {'role': 'user', 'content': 'The interviewer asked: "Why do you want to work on glacier hydrology?" I am stuck. Give me one sentence to start my answer.'},
+    ], maxTokens: 60, temperature: 0.3)) {
+      buf.write(d);
+    }
+    // ignore: avoid_print
+    print('[qwen3.5-2b] 加载 ${loadS.toStringAsFixed(1)} s，生成 ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s：$buf');
+    expect(buf.toString(), matches(RegExp('[A-Za-z]{3,}')));
+    expect(buf.toString(), isNot(contains('<think>')));
+    // 服务接入：没配置大模型时表达助手改用它
+    final s = Settings.memory();
+    final svc = LlmService(s)..local = llm;
+    expect(svc.ready('assistant'), isFalse);
+    expect(svc.usesLocal('assistant'), isTrue);
+    expect(svc.usesLocal('answer'), isFalse);
+    final r = await svc.complete('assistant', [
+      {'role': 'user', 'content': 'Translate to English: 这个方法更稳健'},
+    ], maxTokens: 30);
+    expect(r, matches(RegExp('[A-Za-z]{3,}')));
+    await llm.dispose();
+  }, skip: _models == null || !_has('qwen3.5-2b-q4') ? '没有模型 qwen3.5-2b-q4' : null, timeout: const Timeout(Duration(minutes: 5)));
 }

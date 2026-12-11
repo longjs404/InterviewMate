@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../llm/llm.dart';
 import '../../llm/providers.dart';
+import '../../models/catalog.dart';
 import '../common.dart';
 import 'fields.dart';
 
@@ -145,6 +146,31 @@ class _LlmSectionState extends State<LlmSection> {
             padding: const EdgeInsets.only(top: 8),
             child: SelectableText(_result, style: TextStyle(color: _result.startsWith('失败') ? AppColors.danger : AppColors.ok)),
           ),
+        const GroupTitle('本地小模型（没有大模型时用）'),
+        const Hint('没有填大模型、或大模型连不上时，勾选的用途改用本地小模型，完全离线。中译英会先用本地翻译模型（更快）。'),
+        ChoiceField(d, 'llm.local_model', '本地小模型', {
+          for (final m in modelCatalog)
+            if (m.kind == 'llm') m.id: '${m.label} · ${m.sizeText}',
+        }),
+        for (final r in const [('assistant', '表达助手（卡壳提示、中译英）和模拟面试'), ('answer', 'AI 回答（小模型在 CPU 上较慢，会占用翻译的算力）')])
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(r.$2, style: const TextStyle(fontSize: 14)),
+            value: d.s.strings('llm.local_roles').contains(r.$1),
+            onChanged: (v) {
+              final cur = d.s.strings('llm.local_roles').toSet();
+              if (v == true) {
+                cur.add(r.$1);
+              } else {
+                cur.remove(r.$1);
+              }
+              d.set('llm.local_roles', cur.toList());
+            },
+          ),
+        ChoiceField(d, 'llm.local_device', '运行设备', {'auto': '自动（有独显时用显卡）', 'cpu': '只用 CPU'}),
+        SwitchField(d, 'llm.local_auto_download', '没配置大模型时，开始会话后自动下载本地小模型'),
       ],
     );
   }

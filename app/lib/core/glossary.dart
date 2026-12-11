@@ -73,6 +73,17 @@ class Glossary {
   bool get isEmpty => terms.isEmpty;
 
   /// 这句话里出现的术语（最长优先，最多 limit 个）。
+  /// 中文里出现的术语：中文 → 英文（中译英时提示模型用对术语）。
+  Map<String, String> zhTermsIn(String text, {int limit = 8}) {
+    final out = <String, String>{};
+    for (final e in terms.entries) {
+      if (out.length >= limit) break;
+      final zh = e.value.trim();
+      if (zh.length >= 2 && text.contains(zh)) out[zh] = e.key;
+    }
+    return out;
+  }
+
   Map<String, String> termsIn(String text, {int limit = 8}) {
     final out = <String, String>{};
     var rest = text;

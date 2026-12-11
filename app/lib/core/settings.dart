@@ -95,6 +95,12 @@ Map<String, dynamic> defaultSettings({bool mobile = false}) => {
     'fallback_provider': '', // 主服务商连不上时换这家
     'providers': <String, dynamic>{},
     'timeout_s': 30,
+    // 本地小模型：没有配置大模型（或大模型连不上）时给这些用途用
+    'local_model': 'qwen3.5-2b-q4',
+    'local_roles': ['assistant'],
+    'local_device': 'auto',
+    // 没配置大模型时自动下载本地小模型（电脑端；手机端在“模型”页手动下载）
+    'local_auto_download': !mobile,
   },
   'interview': {
     'candidate_name': '',

@@ -62,6 +62,7 @@ class MockInterview {
     final gen = ++_gen;
     final msgs = mockTurnMessages(system, history, answer, finished: finished);
     try {
+      if (!await ctl.prepareAssistantLlm()) throw LlmError(ctl.noLlmHelp);
       final raw = await ctl.llm.complete('assistant', msgs, temperature: 0.6, maxTokens: 700);
       final data = extractJsonObject(raw) ?? {'feedback': null, 'next_question': raw.trim()};
       if (gen != _gen || !active) return;

@@ -11,6 +11,7 @@ import '../audio/capture.dart';
 import '../audio/vad.dart';
 import '../audio/wav.dart';
 import '../llm/llm.dart';
+import '../llm/local_llm.dart';
 import '../models/catalog.dart';
 import '../models/downloader.dart';
 import '../mt/local_mt.dart';
@@ -129,6 +130,19 @@ class Controller implements AsrSink {
   MtQueue? mtQueue;
   String _mtKey = '';
   bool _mtLoading = false;
+
+  /// 本地小模型（没配置大模型时给表达助手、模拟面试用）。
+  LocalLlm? assistantLlm;
+  String _llmKey = '';
+  Future<bool>? _llmLoading;
+
+  /// 中译英（没有大模型时用本地翻译模型）：等待中的请求编号和标题。
+  int _exprId = 0;
+  String _exprTitle = '';
+  String _exprQuery = '';
+
+  /// 最近一次中译英 / 卡壳提示的结果（收藏到 HydroSpeak 用）。
+  (String, String) lastExpression = ('', '');
   SessionWriter? session;
   bool running = false;
   bool starting = false;
@@ -401,6 +415,15 @@ class Controller implements AsrSink {
   }
 
   void _onMtResult(String kind, int id, String text) {
+    if (kind == 'express') {
+      if (id != -_exprId) return;
+      _hintError = false;
+      final out = '$text\n\n（本地翻译模型给出；配置大模型或下载本地小模型后会给出多种说法和解释）';
+      state.setHint(out, _exprTitle);
+      lastExpression = (text, _exprQuery);
+      session?.logEvent('hint', {'title': _exprTitle, 'text': text});
+      return;
+    }
     final e = state.find(id);
     if (e == null || text.isEmpty) return;
     if (kind == 'final') {
@@ -463,8 +486,8 @@ class Controller implements AsrSink {
   }
 
   /// 按设置加载本地翻译模型。失败或没下载时只用大模型翻译，不影响其他功能。
-  Future<void> ensureMt({bool download = true}) async {
-    final need = _liveLocal || _finalLocal;
+  Future<void> ensureMt({bool download = true, bool force = false}) async {
+    final need = _liveLocal || _finalLocal || force;
     if (!need) return;
     final spec = modelById(settings.str('translation.local_model', 'hy-mt3-1.8b-q4'));
     if (spec == null || spec.kind != 'mt') return;
@@ -656,6 +679,11 @@ class Controller implements AsrSink {
     if (!force && now - lastHintTime < settings.number('features.hint_cooldown_s', 10)) return;
     lastHintTime = now;
     stallFired = true;
+    if (!await prepareAssistantLlm()) {
+      // 没有大模型也没有本地小模型：给出通用的过渡说法、问题译文和术语
+      state.setHint(_ruleHint(reason), '卡壳提示 · $reason');
+      return;
+    }
     final msgs = stallHintMessages(pc, await background(), latestQuestionText(), myTextSinceQuestion(), reason);
     await _streamHint(msgs, '卡壳提示 · $reason');
   }
@@ -663,8 +691,101 @@ class Controller implements AsrSink {
   Future<void> express(String query) async {
     query = query.trim();
     if (query.isEmpty) return;
+    final title = '中译英 · ${query.length > 20 ? query.substring(0, 20) : query}';
+    if (!llm.ready('assistant') && await _expressLocalMt(query, title)) return;
+    if (!await prepareAssistantLlm()) {
+      _showHintError(noLlmHelp);
+      return;
+    }
     final msgs = expressMessages(pc, await background(), query, latestQuestionText());
-    await _streamHint(msgs, '中译英 · ${query.length > 20 ? query.substring(0, 20) : query}');
+    await _streamHint(msgs, title);
+  }
+
+  /// 没配置大模型时的说明。
+  String get noLlmHelp => '没有可用的大模型。请在 设置 → 大模型 填写 API Key，或在“模型”页下载本地小模型（没有大模型时表达助手自动使用）。';
+
+  /// 没有大模型时用本地翻译模型（Hy-MT3）把中文译成要说的语言，结果显示在表达助手里。
+  Future<bool> _expressLocalMt(String query, String title) async {
+    final spec = modelById(settings.str('translation.local_model', 'hy-mt3-1.8b-q4'));
+    if (mtQueue == null && spec != null && ModelStore(paths.models).installed(spec)) {
+      state.setHint('正在加载本地翻译模型…', title);
+      await ensureMt(download: false, force: true);
+    }
+    final q = mtQueue;
+    if (q == null) return false;
+    _exprTitle = title;
+    _exprQuery = query;
+    _exprId++;
+    state.setHint('…', title);
+    final lang = settings.str('general.source_lang', 'en');
+    q.submitFinal(-_exprId, hyMtPrompt(query, lang == 'zh' ? 'en' : lang, terms: glossary.zhTermsIn(query)), kind: 'express');
+    return true;
+  }
+
+  /// 表达助手要用大模型前调用：没配置大模型时加载本地小模型（正在加载就等它）。返回有没有可用的模型。
+  Future<bool> prepareAssistantLlm() async {
+    if (llm.usable('assistant')) return true;
+    if (!llm.localAllowed('assistant')) return false;
+    final ok = await ensureLocalLlm(download: false);
+    return ok && llm.usable('assistant');
+  }
+
+  /// 加载本地小模型（没下载时按 download 决定是否下载）。同时只加载一次，重复调用等同一个结果。
+  Future<bool> ensureLocalLlm({bool download = false}) {
+    final spec = modelById(settings.str('llm.local_model', 'qwen3.5-2b-q4'));
+    if (spec == null || spec.kind != 'llm') return Future.value(false);
+    final key = '${spec.id}|${settings.str('llm.local_device', 'auto')}';
+    if (assistantLlm != null && key == _llmKey) return Future.value(true);
+    final cur = _llmLoading;
+    if (cur != null) return cur;
+    final f = _loadLocalLlm(spec, key, download);
+    _llmLoading = f;
+    f.whenComplete(() => _llmLoading = null);
+    return f;
+  }
+
+  Future<bool> _loadLocalLlm(ModelSpec spec, String key, bool download) async {
+    try {
+      final store = ModelStore(paths.models);
+      if (!store.installed(spec)) {
+        if (!download) return false;
+        status('没有配置大模型：正在下载本地小模型 ${spec.label}（${spec.sizeText}），下好后表达助手自动改用它…');
+        await ModelDownloader(store, mirrors: ModelDownloader.mirrorList(settings.str('models.mirror')))
+            .download(spec, (p) => _progress('下载本地小模型', p));
+      }
+      status('正在加载本地小模型 ${spec.label}…');
+      final m = LocalLlm(label: '本地 ${spec.label.split('（').first}');
+      await m.load(store.file(spec, spec.files.first.name), gpu: settings.str('llm.local_device', 'auto') != 'cpu');
+      await assistantLlm?.dispose();
+      assistantLlm = m;
+      _llmKey = key;
+      llm.local = m;
+      status('本地小模型已就绪（${spec.label.split('（').first}，${m.device}）：没有大模型时表达助手用它');
+      return true;
+    } catch (e) {
+      status('本地小模型不可用：${errText(e)}');
+      return false;
+    }
+  }
+
+  /// 没有任何模型时的卡壳提示：通用过渡说法 + 对方问题的译文 + 相关术语。
+  String _ruleHint(String reason) {
+    final b = StringBuffer();
+    b.writeln('先接一句，争取几秒：');
+    b.writeln('• That\'s a good question. Let me think about it for a second.');
+    b.writeln('• What I mean is ...');
+    b.writeln('• The key point here is ...');
+    if (reason.contains('一半') || reason.contains('说法')) b.writeln('• In other words, ...');
+    final turns = otherTurns();
+    if (turns.isNotEmpty) {
+      final t = turns.last;
+      final zh = t.map((e) => e.trans.isNotEmpty ? e.trans : e.transLive).where((x) => x.isNotEmpty).join(' ');
+      if (zh.isNotEmpty) b.writeln('\n${meeting ? '对方在说' : '对方在问'}：${firstLine(zh, max: 120)}');
+    }
+    final terms = glossary.termsIn('${latestQuestionText()} ${myTextSinceQuestion()}', limit: 6);
+    if (terms.isNotEmpty) b.writeln('\n可能用到的术语：${terms.entries.map((e) => '${e.key}（${e.value}）').join('，')}');
+    b.write('\n（$noLlmHelp）');
+    return b.toString();
   }
 
   Future<void> _streamHint(List<Msg> msgs, String title) async {
@@ -672,7 +793,7 @@ class Controller implements AsrSink {
     final cancel = CancelToken();
     _hintCancel = cancel;
     final gen = ++_hintGen;
-    state.setHint('…', title);
+    state.setHint('…', llm.usesLocal('assistant') ? '$title（${assistantLlm?.label ?? '本地小模型'}）' : title);
     final acc = StringBuffer();
     var last = 0.0;
     try {
@@ -690,6 +811,7 @@ class Controller implements AsrSink {
     if (gen == _hintGen && !cancel.isCancelled) {
       _hintError = false;
       state.setHint(acc.toString(), title);
+      lastExpression = (acc.toString(), title);
       session?.logEvent('hint', {'title': title, 'text': acc.toString()});
     }
   }
@@ -898,10 +1020,13 @@ class Controller implements AsrSink {
       }
       // 本地翻译模型：已下载就先加载（加载较快）；没下载就在后台下载，不耽误开始
       final spec = modelById(settings.str('translation.local_model', 'hy-mt3-1.8b-q4'));
+      final mtReady = ensureMt();
       if (spec != null && ModelStore(paths.models).installed(spec)) {
-        await ensureMt();
-      } else {
-        unawaited(ensureMt());
+        await mtReady;
+      }
+      // 没配置大模型：翻译模型好了之后再在后台准备本地小模型（表达助手、模拟面试用）
+      if (!demo && !llm.ready('assistant') && llm.localAllowed('assistant')) {
+        unawaited(mtReady.then((_) => ensureLocalLlm(download: settings.flag('llm.local_auto_download'))));
       }
     } catch (e) {
       await engine?.dispose();
@@ -1127,6 +1252,9 @@ class Controller implements AsrSink {
     mtQueue?.close();
     await mt?.dispose();
     mt = null;
+    llm.local = null;
+    await assistantLlm?.dispose();
+    assistantLlm = null;
     await _logCtl.close();
     await flags.close();
   }

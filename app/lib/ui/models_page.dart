@@ -16,6 +16,7 @@ class ModelsPage extends StatelessWidget {
     builder: (context, _) {
       final asr = modelCatalog.where((m) => m.kind == 'asr').toList();
       final mt = modelCatalog.where((m) => m.kind == 'mt').toList();
+      final llm = modelCatalog.where((m) => m.kind == 'llm').toList();
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -43,6 +44,10 @@ class ModelsPage extends StatelessWidget {
           const Text('本地翻译模型', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           for (final m in mt) Padding(padding: const EdgeInsets.only(bottom: 10), child: _ModelCard(app: app, spec: m, settingKey: 'translation.local_model')),
+          const SizedBox(height: 8),
+          const Text('本地小模型（没有大模型时给表达助手用）', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          for (final m in llm) Padding(padding: const EdgeInsets.only(bottom: 10), child: _ModelCard(app: app, spec: m, settingKey: 'llm.local_model')),
           const Hint('说话检测模型 Silero VAD 已经内置，不用下载。'),
         ],
       );
@@ -65,6 +70,8 @@ class _ModelCard extends StatelessWidget {
     final running = jobs.running(spec.id);
     final inUse = app.settings.str(settingKey) == spec.id;
     final partial = !installed && !running ? jobs.store.downloadedBytes(spec) : 0;
+    // 下载过但文件有问题（没下完、下到了错误网页）
+    final broken = !installed && !running ? [for (final x in jobs.store.problems(spec)) if (!x.startsWith('缺少')) x] : const <String>[];
     return SectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,6 +93,7 @@ class _ModelCard extends StatelessWidget {
             Hint('正在下载 ${job.progress?.file ?? ''} ${job.progress?.text ?? ''}'),
           ],
           if (job != null && job.error.isNotEmpty) Hint('下载失败：${job.error}', color: AppColors.danger),
+          if (broken.isNotEmpty) Hint('模型文件有问题：${broken.join('；')}。点“修复”会删掉坏的文件重新下载。', color: AppColors.danger),
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -99,7 +107,7 @@ class _ModelCard extends StatelessWidget {
                 FilledButton.tonalIcon(
                   onPressed: () => jobs.download(spec),
                   icon: const Icon(Icons.download, size: 18),
-                  label: Text(partial > 0 ? '继续下载（已下 ${(partial / 1048576).round()} MB）' : '下载'),
+                  label: Text(broken.isNotEmpty ? '修复（重新下载坏的文件）' : (partial > 0 ? '继续下载（已下 ${(partial / 1048576).round()} MB）' : '下载')),
                 ),
               if (!inUse)
                 TextButton(

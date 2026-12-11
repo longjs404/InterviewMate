@@ -212,7 +212,7 @@ Future<void> runModelTest(AppServices app, String outDir, String casesPath) asyn
       final ok = await _runModelCase(app, c, r, log);
       r['ok'] = ok;
       allOk = allOk && ok;
-      log('case ${c['asr']} ${c['source']}→${c['target']}: ${ok ? 'OK' : 'FAILED'}');
+      log('case ${c['kind'] ?? c['asr']} ${c['source'] ?? ''}→${c['target'] ?? ''}: ${ok ? 'OK' : 'FAILED'}');
     }
   } catch (e, st) {
     report['error'] = '$e\n$st';
@@ -229,6 +229,7 @@ Future<void> runModelTest(AppServices app, String outDir, String casesPath) asyn
 }
 
 Future<bool> _runModelCase(AppServices app, Map<String, dynamic> c, Map<String, dynamic> r, void Function(String) log) async {
+  if (c['kind'] == 'assistant') return _runAssistantCase(app, c, r, log);
   final asr = modelById(asStr(c['asr']));
   final mt = modelById(asStr(c['mt'], 'hy-mt3-1.8b-q4'));
   if (asr == null || mt == null) {
@@ -322,6 +323,59 @@ Future<bool> _runModelCase(AppServices app, Map<String, dynamic> c, Map<String, 
   r['translation_ok'] = transOk;
   // 关键词允许错一个（识别模型偶尔会把专有名词写错）
   return entries.isNotEmpty && missing.length <= (expect.length > 3 ? 1 : 0) && transOk;
+}
+
+/// 没有大模型时的表达助手：卡壳提示用本地小模型，中译英用本地翻译模型。
+Future<bool> _runAssistantCase(AppServices app, Map<String, dynamic> c, Map<String, dynamic> r, void Function(String) log) async {
+  final spec = modelById(asStr(c['llm'], 'qwen3.5-2b-q4'));
+  if (spec == null) {
+    r['error'] = '模型编号不对';
+    return false;
+  }
+  if (!app.models.installed(spec)) {
+    final sw = Stopwatch()..start();
+    log('downloading ${spec.id} (${spec.sizeText})');
+    await app.models.download(spec);
+    final job = app.models.jobs[spec.id];
+    if (job == null || job.error.isNotEmpty || !app.models.installed(spec)) {
+      r['error'] = '下载 ${spec.id} 失败：${job?.error ?? '已取消'}';
+      return false;
+    }
+    r['download_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+  }
+  r['cloud_ready'] = app.llm.ready('assistant');
+  final sw = Stopwatch()..start();
+  final loaded = await app.ctl.ensureLocalLlm();
+  r['load_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+  r['device'] = app.ctl.assistantLlm?.device ?? '';
+  if (!loaded) {
+    r['error'] = '本地小模型加载失败：${app.state.status}';
+    return false;
+  }
+  log('local llm loaded in ${r['load_s']} s on ${r['device']}');
+  // 卡壳提示：没有大模型，走本地小模型
+  sw.reset();
+  await app.ctl.fireHint('我主动求助', force: true);
+  r['hint_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+  r['hint_title'] = app.state.hintTitle;
+  r['hint'] = app.state.hintText;
+  log('hint (${r['hint_s']} s): ${app.state.hintText}');
+  final hintOk = RegExp('[A-Za-z]{3,}').hasMatch(app.state.hintText) && app.state.hintTitle != '错误';
+  // 中译英：本地翻译模型
+  sw.reset();
+  await app.ctl.express(asStr(c['express'], '这个方法在高海拔地区更稳健'));
+  final deadline = DateTime.now().add(const Duration(seconds: 90));
+  while (DateTime.now().isBefore(deadline) && (app.state.hintText == '…' || !app.state.hintTitle.startsWith('中译英'))) {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  }
+  r['express_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+  final expr = app.state.hintText.split('\n').first.trim();
+  r['express'] = expr;
+  log('express (${r['express_s']} s): $expr');
+  final exprOk = RegExp('[A-Za-z]{3,}').hasMatch(expr) && !hasCjk(expr);
+  r['hint_ok'] = hintOk;
+  r['express_ok'] = exprOk;
+  return hintOk && exprOk;
 }
 
 Future<void> _savePng(ui.Image img, String path) async {

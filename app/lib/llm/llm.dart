@@ -32,6 +32,15 @@ class CancelToken {
 
 const roleLabels = {'answer': 'AI 回答', 'translate': '翻译', 'assistant': '表达助手/模拟面试'};
 
+/// 本地小模型（没有大模型或大模型连不上时用），由 Controller 加载。
+abstract class LocalChat {
+  bool get ready;
+
+  String get label;
+
+  Stream<String> chat(List<Map<String, String>> messages, {double temperature = 0.5, int maxTokens = 400, CancelToken? cancel});
+}
+
 /// 一家服务商配置好的客户端。每次请求用独立的 http 连接，取消时直接关掉。
 class LlmClient {
   LlmClient({
@@ -155,7 +164,7 @@ class LlmClient {
           final d = errorDetail(body);
           throw LlmError('$label 返回 ${resp.statusCode}${d.isEmpty ? '' : '：$d'}');
         }
-        final think = _ThinkFilter();
+        final think = ThinkFilter();
         final lines = resp.stream
             .timeout(timeout * 2)
             .transform(utf8.decoder)
@@ -259,7 +268,7 @@ class LlmClient {
 }
 
 /// 有的模型把思考过程放在 `<think>…</think>` 里：流式输出时去掉。
-class _ThinkFilter {
+class ThinkFilter {
   final _buf = StringBuffer();
   bool _decided = false;
   bool _inThink = false;
@@ -340,6 +349,20 @@ class LlmService {
   /// 测试时注入。
   http.Client Function()? clientFactory;
 
+  /// 本地小模型；加载好之后，没配置大模型的用途（默认只有表达助手）改用它，大模型出错时也用它兜底。
+  LocalChat? local;
+
+  /// 这个用途允许用本地小模型（设置 llm.local_roles）。
+  bool localAllowed(String role) => settings.strings('llm.local_roles').contains(role);
+
+  bool _useLocal(String role) => (local?.ready ?? false) && localAllowed(role);
+
+  /// 有没有能用的模型（大模型或本地小模型）。
+  bool usable(String role) => ready(role) || _useLocal(role);
+
+  /// 这次会用本地小模型（没有配置大模型时）。
+  bool usesLocal(String role) => !ready(role) && _useLocal(role);
+
   String providerFor(String role) {
     final p = settings.str('llm.${role}_provider');
     if (p.isNotEmpty) return p;
@@ -387,6 +410,10 @@ class LlmService {
     int maxTokens = 800,
     CancelToken? cancel,
   }) async* {
+    if (usesLocal(role)) {
+      yield* local!.chat(messages, temperature: temperature, maxTokens: maxTokens, cancel: cancel);
+      return;
+    }
     final primary = client(role);
     var gotAny = false;
     try {
@@ -396,15 +423,22 @@ class LlmService {
       }
       return;
     } on LlmError catch (e) {
+      if (gotAny || (cancel?.isCancelled ?? false)) rethrow;
       final fb = fallback(role);
-      if (gotAny || fb == null || (cancel?.isCancelled ?? false)) rethrow;
-      try {
-        await for (final d in fb.stream(messages, temperature: temperature, maxTokens: maxTokens, cancel: cancel)) {
-          yield d;
+      if (fb != null) {
+        try {
+          await for (final d in fb.stream(messages, temperature: temperature, maxTokens: maxTokens, cancel: cancel)) {
+            yield d;
+          }
+          return;
+        } on LlmError catch (e2) {
+          if (!_useLocal(role)) throw LlmError('${e.message}；备用：${e2.message}');
         }
-      } on LlmError catch (e2) {
-        throw LlmError('${e.message}；备用：${e2.message}');
+      } else if (!_useLocal(role)) {
+        rethrow;
       }
+      // 大模型都连不上：本地小模型兜底
+      yield* local!.chat(messages, temperature: temperature, maxTokens: maxTokens, cancel: cancel);
     }
   }
 
@@ -414,7 +448,7 @@ class LlmService {
       buf.write(d);
     }
     final s = buf.toString().trim();
-    if (s.isEmpty && !(cancel?.isCancelled ?? false)) throw LlmError('${client(role).label} 返回了空内容');
+    if (s.isEmpty && !(cancel?.isCancelled ?? false)) throw LlmError('${usesLocal(role) ? local!.label : client(role).label} 返回了空内容');
     return s;
   }
 

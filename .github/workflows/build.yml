@@ -42,7 +42,7 @@ jobs:
           retention-days: 14
 
   models:
-    name: 真实模型测试（Linux：SenseVoice、Parakeet、Hy-MT3）
+    name: 真实模型测试（Linux：SenseVoice、Parakeet、Hy-MT3、Qwen3.5）
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -65,6 +65,7 @@ jobs:
           PK=csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
           for f in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt; do get "$PK/resolve/main/$f" "$M/parakeet-v2/$f"; done
           get tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf "$M/hy-mt3-1.8b-q4/Hy-MT3-1.8B-Q4_K_M.gguf"
+          get unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf "$M/qwen3.5-2b-q4/Qwen3.5-2B-Q4_K_M.gguf"
           echo "IM_MODELS_DIR=$M" >> "$GITHUB_ENV"
           echo "IM_TEST_WAVS=$W" >> "$GITHUB_ENV"
       - name: 识别和翻译
@@ -218,6 +219,8 @@ jobs:
             @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; expect = @("开放时间") },
             # 模型文件没下完整（截成 1 MB）：应用自己发现、删掉重下，照常识别
             @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; expect = @("开放时间"); corrupt = "model.int8.onnx"; expect_repair = $true },
+            # 没有大模型：卡壳提示用本地小模型（应用自己下载 Qwen3.5 2B），中译英用本地翻译模型
+            @{ kind = "assistant"; llm = "qwen3.5-2b-q4"; express = "这个方法在高海拔地区更稳健" },
             # 跳过文件检查（相当于以前的版本）：加载失败时要显示底层原因，而不是只有 Failed to create offline recognizer
             @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; corrupt = "model.int8.onnx"; skip_check = $true; expect_fail = $true }
           )

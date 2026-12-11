@@ -60,7 +60,12 @@ class _CheckDialogState extends State<_CheckDialog> {
       if (m == null) {
         _add('语音识别', '没有选择识别模型（设置 → 语音识别）', 'bad');
       } else if (!store.installed(m)) {
-        _add('语音识别', '${m.label} 还没下载（${m.sizeText}），第一次开始时自动下载，也可以在“模型”页提前下载', 'warn');
+        final broken = [for (final x in store.problems(m)) if (!x.startsWith('缺少')) x];
+        if (broken.isNotEmpty) {
+          _add('语音识别', '${m.label} 的模型文件有问题：${broken.join('；')}。点“开始”时会自动删掉重下，也可以在“模型”页点“修复”', 'bad');
+        } else {
+          _add('语音识别', '${m.label} 还没下载（${m.sizeText}），第一次开始时自动下载，也可以在“模型”页提前下载', 'warn');
+        }
       } else if (!m.supports(s.str('general.source_lang', 'en'))) {
         _add('语音识别', '${m.label} 不支持当前语言，请换一个识别模型', 'bad');
       } else {
@@ -77,12 +82,32 @@ class _CheckDialogState extends State<_CheckDialog> {
     if (needLocal) {
       final m = modelById(s.str('translation.local_model', 'hy-mt3-1.8b-q4'));
       if (m != null && !store.installed(m)) {
-        _add('本地翻译', '${m.label} 还没下载（${m.sizeText}），开始后在后台下载，下载完成前只用大模型翻译', 'warn');
+        final broken = [for (final x in store.problems(m)) if (!x.startsWith('缺少')) x];
+        _add(
+          '本地翻译',
+          broken.isNotEmpty ? '${m.label} 的模型文件有问题：${broken.join('；')}，开始后会自动重下' : '${m.label} 还没下载（${m.sizeText}），开始后在后台下载，下载完成前只用大模型翻译',
+          'warn',
+        );
       } else if (m != null) {
         _add('本地翻译', '${m.label} 已就绪${app.ctl.mt != null ? '（已加载）' : ''}', 'ok');
       }
     } else {
       _add('本地翻译', '已关闭，只用大模型翻译', 'ok');
+    }
+    // 表达助手：没有大模型时用本地小模型
+    if (!app.llm.ready('assistant')) {
+      final m = modelById(s.str('llm.local_model', 'qwen3.5-2b-q4'));
+      if (!app.llm.localAllowed('assistant') || m == null) {
+        _add('表达助手', '没有配置大模型，卡壳提示只给通用说法；中译英用本地翻译模型', 'warn');
+      } else if (store.installed(m)) {
+        _add('表达助手', '没有配置大模型，改用本地小模型 ${m.label.split('（').first}${app.ctl.assistantLlm != null ? '（已加载，${app.ctl.assistantLlm!.device}）' : '（开始后加载）'}', 'ok');
+      } else {
+        _add(
+          '表达助手',
+          '没有配置大模型。${s.flag('llm.local_auto_download') ? '开始后会在后台下载本地小模型 ${m.label.split('（').first}（${m.sizeText}）' : '可以在“模型”页下载本地小模型 ${m.label.split('（').first}'}，下好之前卡壳提示只给通用说法',
+          'warn',
+        );
+      }
     }
     // 声音
     final cap = app.ctl.capture;
