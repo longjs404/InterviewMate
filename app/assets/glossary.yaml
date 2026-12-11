@@ -1,0 +1,139 @@
+# 专业术语表：英文: 中文
+# 用于 1) 翻译时统一术语  2) 语音识别热词（提高专有名词识别率）
+# 可随时增删，保存后下次开始会话时生效。人名、地名、模型名也可以加进来。
+terms:
+  permafrost: 多年冻土
+  frozen ground: 冻土
+  seasonally frozen ground: 季节性冻土
+  active layer: 活动层
+  active layer thickness: 活动层厚度
+  talik: 融区
+  freeze-thaw cycle: 冻融循环
+  thermokarst: 热喀斯特
+  ground ice: 地下冰
+  soil moisture: 土壤水分
+  soil temperature: 土壤温度
+  unfrozen water content: 未冻水含量
+  latent heat: 潜热
+  heat conduction: 热传导
+  cryosphere: 冰冻圈
+  glacier: 冰川
+  glacier mass balance: 冰川物质平衡
+  glacier melt: 冰川融水
+  snowmelt: 融雪
+  snow water equivalent: 雪水当量
+  snow cover: 积雪覆盖
+  runoff: 径流
+  streamflow: 河川径流
+  baseflow: 基流
+  surface runoff: 地表径流
+  subsurface flow: 壤中流
+  groundwater recharge: 地下水补给
+  discharge: 流量
+  hydrograph: 水文过程线
+  peak flow: 洪峰流量
+  low flow: 枯水流量
+  water balance: 水量平衡
+  water budget: 水量收支
+  water resources: 水资源
+  water availability: 可用水量
+  water tower: 水塔
+  Asian Water Tower: 亚洲水塔
+  catchment: 集水区
+  basin: 流域
+  watershed: 流域
+  headwater: 源区
+  source region: 源区
+  Yellow River: 黄河
+  Yangtze River: 长江
+  Tibetan Plateau: 青藏高原
+  Third Pole: 第三极
+  High Mountain Asia: 亚洲高山区
+  Hindu Kush Himalaya: 兴都库什-喜马拉雅
+  precipitation: 降水
+  orographic precipitation: 地形降水
+  local precipitation: 局地降水
+  moisture recycling: 水汽再循环
+  moisture flux: 水汽通量
+  moisture transport: 水汽输送
+  atmospheric river: 大气河
+  westerlies: 西风带
+  Indian summer monsoon: 印度夏季风
+  East Asian monsoon: 东亚季风
+  convection: 对流
+  evapotranspiration: 蒸散发
+  potential evapotranspiration: 潜在蒸散发
+  evaporation: 蒸发
+  transpiration: 蒸腾
+  sublimation: 升华
+  energy balance: 能量平衡
+  radiation: 辐射
+  albedo: 反照率
+  sensible heat flux: 感热通量
+  latent heat flux: 潜热通量
+  land surface model: 陆面模式
+  land-atmosphere interaction: 陆气相互作用
+  Earth system model: 地球系统模式
+  general circulation model: 大气环流模式
+  CMIP6: 第六次耦合模式比较计划
+  reanalysis: 再分析资料
+  ERA5: ERA5 再分析
+  downscaling: 降尺度
+  bias correction: 偏差校正
+  climate projection: 气候预估
+  emission scenario: 排放情景
+  SSP: 共享社会经济路径
+  warming: 增暖
+  climate change: 气候变化
+  extreme event: 极端事件
+  drought: 干旱
+  flood: 洪水
+  hydrological model: 水文模型
+  distributed hydrological model: 分布式水文模型
+  process-based model: 基于过程的模型
+  physically based model: 物理机制模型
+  conceptual model: 概念模型
+  differentiable model: 可微分模型
+  differentiable: 可微分
+  differentiable parameter learning: 可微分参数学习
+  dPL: 可微分参数学习
+  physics-informed: 物理引导的
+  hybrid model: 混合模型
+  deep learning: 深度学习
+  machine learning: 机器学习
+  neural network: 神经网络
+  LSTM: 长短期记忆网络
+  long short-term memory: 长短期记忆网络
+  transformer: Transformer 模型
+  backpropagation: 反向传播
+  gradient: 梯度
+  automatic differentiation: 自动微分
+  loss function: 损失函数
+  parameterization: 参数化
+  parameter regionalization: 参数区域化
+  calibration: 率定
+  validation: 验证
+  generalization: 泛化能力
+  interpretability: 可解释性
+  uncertainty: 不确定性
+  uncertainty quantification: 不确定性量化
+  ungauged basin: 无资料流域
+  prediction in ungauged basins: 无资料流域预测
+  Nash-Sutcliffe efficiency: 纳什效率系数
+  NSE: 纳什效率系数
+  Kling-Gupta efficiency: KGE 效率系数
+  KGE: KGE 效率系数
+  remote sensing: 遥感
+  in situ observation: 原位观测
+  gauge station: 水文站
+  data assimilation: 数据同化
+  spatial resolution: 空间分辨率
+  temporal resolution: 时间分辨率
+  grid cell: 网格
+  postdoc: 博士后
+  principal investigator: 课题负责人
+  first author: 第一作者
+  peer review: 同行评审
+  grant: 科研经费
+  Utrecht University: 乌得勒支大学
+  Immerzeel: 伊默泽尔

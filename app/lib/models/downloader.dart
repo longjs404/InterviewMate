@@ -1,0 +1,152 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'catalog.dart';
+
+class DownloadProgress {
+  DownloadProgress(this.done, this.total, this.file, this.speed);
+
+  final int done;
+  final int total;
+  final String file;
+
+  /// 字节/秒
+  final double speed;
+
+  double get fraction => total > 0 ? (done / total).clamp(0, 1) : 0;
+
+  String get text {
+    String mb(num b) => (b / 1048576).toStringAsFixed(b > 100 * 1048576 ? 0 : 1);
+    final sp = speed > 0 ? '，${mb(speed)} MB/s' : '';
+    return total > 0 ? '${mb(done)} / ${mb(total)} MB（${(fraction * 100).toStringAsFixed(0)}%$sp）' : '${mb(done)} MB$sp';
+  }
+}
+
+class DownloadCancelled implements Exception {
+  @override
+  String toString() => '已取消下载';
+}
+
+/// 下载模型文件：断点续传（.part），镜像失败自动换下一个地址。
+class ModelDownloader {
+  ModelDownloader(this.store, {List<String>? mirrors}) : mirrors = mirrors ?? const ['https://hf-mirror.com', 'https://huggingface.co'];
+
+  final ModelStore store;
+  final List<String> mirrors;
+  bool _cancelled = false;
+  HttpClient? _client;
+
+  void cancel() {
+    _cancelled = true;
+    _client?.close(force: true);
+  }
+
+  static List<String> mirrorList(String preferred) {
+    final out = <String>[];
+    for (final m in [preferred, 'https://hf-mirror.com', 'https://huggingface.co']) {
+      final t = m.trim().replaceAll(RegExp(r'/+$'), '');
+      if (t.isNotEmpty && !out.contains(t)) out.add(t);
+    }
+    return out;
+  }
+
+  Future<void> download(ModelSpec m, void Function(DownloadProgress) onProgress) async {
+    _cancelled = false;
+    await Directory(store.dir(m)).create(recursive: true);
+    final estTotal = (m.totalMb * 1048576).round();
+    var doneBefore = 0;
+    for (final f in m.files) {
+      final dest = File(store.file(m, f.name));
+      if (await dest.exists() && await dest.length() > 0) {
+        doneBefore += await dest.length();
+        continue;
+      }
+      Object? lastError;
+      var ok = false;
+      for (final base in mirrors) {
+        if (_cancelled) throw DownloadCancelled();
+        final url = Uri.parse('$base/${m.repo}/resolve/main/${f.name}');
+        try {
+          await _fetch(url, dest, (got) => onProgress(DownloadProgress(doneBefore + got, estTotal, f.name, _speed(got))));
+          ok = true;
+          break;
+        } on DownloadCancelled {
+          rethrow;
+        } catch (e) {
+          lastError = e;
+        }
+      }
+      if (!ok) throw Exception('下载 ${f.name} 失败：$lastError');
+      doneBefore += await dest.length();
+    }
+    onProgress(DownloadProgress(doneBefore, doneBefore, '', 0));
+  }
+
+  final _sw = Stopwatch();
+  int _swBytes = 0;
+  double _lastSpeed = 0;
+
+  double _speed(int got) {
+    if (!_sw.isRunning) {
+      _sw.start();
+      _swBytes = got;
+    }
+    final ms = _sw.elapsedMilliseconds;
+    if (ms > 1500) {
+      _lastSpeed = (got - _swBytes) / (ms / 1000);
+      _swBytes = got;
+      _sw.reset();
+    }
+    return _lastSpeed;
+  }
+
+  Future<void> _fetch(Uri url, File dest, void Function(int got) progress) async {
+    final part = File('${dest.path}.part');
+    var have = await part.exists() ? await part.length() : 0;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..findProxy = HttpClient.findProxyFromEnvironment
+      ..userAgent = 'InterviewMate/2.0';
+    _client = client;
+    try {
+      final req = await client.getUrl(url);
+      if (have > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$have-');
+      final resp = await req.close();
+      if (resp.statusCode == 416) {
+        // 已经下完了
+        await part.rename(dest.path);
+        return;
+      }
+      if (resp.statusCode != 200 && resp.statusCode != 206) {
+        throw HttpException('HTTP ${resp.statusCode}', uri: url);
+      }
+      if (resp.statusCode == 200) have = 0; // 服务器不支持续传：从头下载
+      final total = resp.contentLength >= 0 ? have + resp.contentLength : -1;
+      final sink = part.openWrite(mode: have > 0 ? FileMode.append : FileMode.write);
+      var got = have;
+      var lastReport = DateTime.now();
+      try {
+        await for (final chunk in resp.timeout(const Duration(seconds: 60))) {
+          if (_cancelled) throw DownloadCancelled();
+          sink.add(chunk);
+          got += chunk.length;
+          final now = DateTime.now();
+          if (now.difference(lastReport).inMilliseconds > 200) {
+            lastReport = now;
+            progress(got);
+          }
+        }
+      } finally {
+        await sink.flush();
+        await sink.close();
+      }
+      if (total > 0 && got < total) throw HttpException('下载不完整（$got / $total）', uri: url);
+      progress(got);
+      if (await dest.exists()) await dest.delete();
+      await part.rename(dest.path);
+    } finally {
+      client.close(force: true);
+      _client = null;
+    }
+  }
+}

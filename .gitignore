@@ -1,0 +1,7 @@
+# 构建产物和本地数据
+/dist/
+/build/
+*.log
+.DS_Store
+/app/test/_models/
+/app/test/_out/
