@@ -353,14 +353,17 @@ Future<bool> _runAssistantCase(AppServices app, Map<String, dynamic> c, Map<Stri
     return false;
   }
   log('local llm loaded in ${r['load_s']} s on ${r['device']}');
-  // 卡壳提示：没有大模型，走本地小模型
+  // 卡壳提示：没有大模型，走本地小模型。先放一个问题和说了一半的回答
+  app.state.putEntry(Entry(id: 9001, speaker: Speaker.other, t0: 0, t1: 3, isFinal: true, text: 'How do you correct the precipitation input for high mountain basins?'));
+  app.state.putEntry(Entry(id: 9002, speaker: Speaker.me, t0: 4, t1: 6, isFinal: true, text: 'We mainly use gauge observations and the'));
   sw.reset();
-  await app.ctl.fireHint('我主动求助', force: true);
+  await app.ctl.fireHint('话说到一半停住了', force: true);
   r['hint_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
   r['hint_title'] = app.state.hintTitle;
   r['hint'] = app.state.hintText;
   log('hint (${r['hint_s']} s): ${app.state.hintText}');
-  final hintOk = RegExp('[A-Za-z]{3,}').hasMatch(app.state.hintText) && app.state.hintTitle != '错误';
+  // 至少有一句英文接着说的话（以 1. 开头、带英文单词）
+  final hintOk = RegExp(r'^\s*1\.\s*.*[A-Za-z]{3,}', multiLine: true).hasMatch(app.state.hintText) && app.state.hintTitle != '错误';
   // 中译英：本地翻译模型
   sw.reset();
   await app.ctl.express(asStr(c['express'], '这个方法在高海拔地区更稳健'));

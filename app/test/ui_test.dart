@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:interviewmate/app/services.dart';
 import 'package:interviewmate/core/live_state.dart';
 import 'package:interviewmate/desktop/desktop_home.dart';
+import 'package:interviewmate/mobile/face_page.dart';
 import 'package:interviewmate/mobile/mobile_home.dart';
 import 'package:interviewmate/mobile/viewer_page.dart';
 import 'package:interviewmate/ui/common.dart';
@@ -118,6 +119,48 @@ void main() {
     }
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
+    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手机面对面翻译页（竖屏）', (tester) async {
+    await setSize(tester, const Size(390, 844));
+    app = (await tester.runAsync(() => AppServices.init(['--data=${dataDir.path}', '--phone-ui'])))!;
+    await tester.pumpWidget(wrap(FacePage(app)));
+    await tester.pump();
+    expect(app.ctl.faceToFace, isTrue);
+    await shot(tester, 'ui_mobile_face_empty');
+    var id = 100;
+    Entry line(String who, String text, String trans) =>
+        Entry(id: id++, speaker: who, t0: 0, t1: 1, text: text, trans: trans, isFinal: true, transDone: true);
+    for (final e in [
+      line(Speaker.other, 'Excuse me, could you tell me how to get to the train station?', '打扰一下，请问去火车站怎么走？'),
+      line(Speaker.me, '往前走两个路口然后右转，大概十分钟。', 'Go straight for two blocks and turn right. It takes about ten minutes.'),
+      line(Speaker.other, 'Thank you so much. Is there a coffee shop nearby?', '太感谢了。附近有咖啡店吗？'),
+      line(Speaker.me, '火车站对面就有一家。', 'There is one right across from the train station.'),
+    ]) {
+      app.state.putEntry(e);
+    }
+    await tester.pump();
+    await shot(tester, 'ui_mobile_face');
+    // 手动指定谁在说，再改回自动
+    await tester.tap(find.text('对方说'));
+    await tester.pump();
+    expect(app.ctl.f2fSpeaker, Speaker.other);
+    await tester.tap(find.text('自动'));
+    await tester.pump();
+    expect(app.ctl.f2fSpeaker, 'auto');
+    // 常用句：点一句当作我说的
+    await tester.tap(find.text('常用句'));
+    await tester.pumpAndSettle();
+    await shot(tester, 'ui_mobile_face_phrases');
+    await tester.tap(find.text('谢谢！'));
+    await tester.pumpAndSettle();
+    expect(app.state.entries.last.text, '谢谢！');
+    expect(app.state.entries.last.speaker, Speaker.me);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    expect(app.ctl.faceToFace, isFalse);
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     expect(tester.takeException(), isNull);
   });

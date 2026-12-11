@@ -17,9 +17,9 @@ String speakerZh(String speaker, {bool meeting = false}) =>
 ///   review.md                                         复盘或会议纪要
 ///   meta.json                                         模式、开始时间、时长
 class SessionWriter {
-  SessionWriter(this.root, {this.mock = false, this.meeting = false, this.phone = false, DateTime? started})
+  SessionWriter(this.root, {this.mock = false, this.meeting = false, this.phone = false, this.f2f = false, this.langs = '', DateTime? started})
     : started = started ?? DateTime.now() {
-    final suffix = mock ? '_mock' : (phone ? '_phone' : (meeting ? '_meeting' : ''));
+    final suffix = mock ? '_mock' : (f2f ? '_f2f' : (phone ? '_phone' : (meeting ? '_meeting' : '')));
     folder = p.join(root, '${stamp(this.started)}$suffix');
     Directory(folder).createSync(recursive: true);
     _events = File(p.join(folder, 'events.jsonl')).openSync(mode: FileMode.append);
@@ -30,6 +30,12 @@ class SessionWriter {
   final bool mock;
   final bool meeting;
   final bool phone;
+
+  /// 面对面翻译（手机竖屏，双方轮流说）。
+  final bool f2f;
+
+  /// 语言，例如 en>zh（面对面翻译是 我的语言<>对方的语言）。
+  final String langs;
   final DateTime started;
   late final String folder;
   RandomAccessFile? _events;
@@ -48,6 +54,8 @@ class SessionWriter {
         'mock': mock,
         'meeting': meeting,
         'phone': phone,
+        if (f2f) 'f2f': true,
+        if (langs.isNotEmpty) 'langs': langs,
         'duration': duration,
         'title': title,
       }),
@@ -75,20 +83,21 @@ class SessionWriter {
     } catch (_) {}
     final finals = entries.where((e) => e.isFinal && e.text.trim().isNotEmpty).toList();
     if (finals.isNotEmpty) duration = finals.last.t1;
-    writeTranscript(folder, finals, started: started, mock: mock, meeting: meeting || phone);
+    writeTranscript(folder, finals, started: started, mock: mock, meeting: meeting || phone, otherName: f2f || phone ? '对方' : null);
     writeMeta();
     _events?.closeSync();
     _events = null;
   }
 }
 
-void writeTranscript(String folder, List<Entry> finals, {required DateTime started, bool mock = false, bool meeting = false}) {
+void writeTranscript(String folder, List<Entry> finals, {required DateTime started, bool mock = false, bool meeting = false, String? otherName}) {
+  String who(Entry e) => e.speaker == Speaker.other && otherName != null ? otherName : speakerZh(e.speaker, meeting: meeting);
   File(p.join(folder, 'transcript.json')).writeAsStringSync(
     const JsonEncoder.withIndent(' ').convert([for (final e in finals) e.toJson()]),
   );
   final md = StringBuffer('# 会话记录 ${dateTimeText(started)}${mock ? '（模拟面试）' : ''}\n\n');
   for (final e in finals) {
-    md.write('**[${fmtTs(e.t0)}] ${speakerZh(e.speaker, meeting: meeting)}**：${e.text}\n\n');
+    md.write('**[${fmtTs(e.t0)}] ${who(e)}**：${e.text}\n\n');
     if (e.shownTrans.isNotEmpty) md.write('> ${e.shownTrans}\n\n');
   }
   File(p.join(folder, 'transcript.md')).writeAsStringSync(md.toString());
@@ -96,7 +105,7 @@ void writeTranscript(String folder, List<Entry> finals, {required DateTime start
   for (var i = 0; i < finals.length; i++) {
     final e = finals[i];
     final t1 = e.t1 > e.t0 + 0.5 ? e.t1 : e.t0 + 0.5;
-    srt.write('${i + 1}\n${srtTs(e.t0)} --> ${srtTs(t1)}\n[${speakerZh(e.speaker, meeting: meeting)}] ${e.text}\n');
+    srt.write('${i + 1}\n${srtTs(e.t0)} --> ${srtTs(t1)}\n[${who(e)}] ${e.text}\n');
     if (e.shownTrans.isNotEmpty) srt.write('${e.shownTrans}\n');
     srt.write('\n');
   }
@@ -128,11 +137,12 @@ class SessionInfo {
   String get name => p.basename(folder);
   bool get mock => asBool(meta['mock']) || name.endsWith('_mock');
   bool get meeting => asBool(meta['meeting']) || name.endsWith('_meeting');
-  bool get phone => asBool(meta['phone']) || name.endsWith('_phone');
+  bool get phone => asBool(meta['phone']) || name.endsWith('_phone') || f2f;
+  bool get f2f => asBool(meta['f2f']) || name.endsWith('_f2f');
   double get duration => asDouble(meta['duration']);
   String get title => asStr(meta['title']);
 
-  String get kindText => mock ? '模拟面试' : (phone ? '手机同传' : (meeting ? '会议' : '面试'));
+  String get kindText => mock ? '模拟面试' : (f2f ? '面对面翻译' : (phone ? '手机同传' : (meeting ? '会议' : '面试')));
 
   File file(String n) => File(p.join(folder, n));
 

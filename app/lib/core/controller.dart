@@ -16,6 +16,7 @@ import '../models/catalog.dart';
 import '../models/downloader.dart';
 import '../mt/local_mt.dart';
 import '../win/native_log.dart';
+import 'face_to_face.dart';
 import 'glossary.dart';
 import 'knowledge.dart';
 import 'live_state.dart';
@@ -72,6 +73,8 @@ class _Pipeline implements SegmentListener {
   late final ClockedFeeder feeder;
 
   void feed(Float32List x) {
+    // 面对面翻译朗读译文时送静音，免得把朗读的声音当成有人在说话
+    if (ctl.micMuted) x = Float32List(x.length);
     recorder?.write(x);
     seg.process(x);
     ctl.engine?.feed(ch, x);
@@ -143,6 +146,28 @@ class Controller implements AsrSink {
 
   /// 最近一次中译英 / 卡壳提示的结果（收藏到 HydroSpeak 用）。
   (String, String) lastExpression = ('', '');
+
+  /// 面对面翻译（手机竖屏）：一路麦克风，按说的语言分出我和对方。打开面对面页面时设置。
+  bool faceToFace = false;
+
+  /// auto 按语言自动分 | Speaker.me 我在说 | Speaker.other 对方在说（手动指定）。
+  String f2fSpeaker = 'auto';
+
+  /// 面对面翻译：编号小于它的句子属于上一次会话（开始时清掉，停止后打字加的句子保留）。
+  int _idleFrom = 1;
+
+  int _f2fGen = 0;
+
+  /// 正在朗读（大于 0 时麦克风送静音）。
+  int _muted = 0;
+  Future<void> _ttsTail = Future.value();
+  final Set<int> _spoken = {};
+
+  bool get micMuted => _muted > 0;
+
+  String get f2fMyLang => settings.str('f2f.my_lang', 'zh');
+
+  String get f2fOtherLang => settings.str('f2f.other_lang', 'en');
   SessionWriter? session;
   bool running = false;
   bool starting = false;
@@ -340,6 +365,7 @@ class Controller implements AsrSink {
     }
     e.text = text.trim();
     e.t1 = t;
+    if (faceToFace) _f2fAssign(e);
     _submitLive(ch, e);
     if (ch == Speaker.me) _checkExplicitStuck(text);
     state.touch(e);
@@ -361,6 +387,13 @@ class Controller implements AsrSink {
       ..t0 = t0
       ..t1 = t1 < t0 ? t0 : t1
       ..isFinal = true;
+    if (faceToFace) {
+      _f2fAssign(e);
+      session?.logEntry(e);
+      translateFinal(e);
+      state.touch(e);
+      return;
+    }
     session?.logEntry(e);
     if (ch == Speaker.other) {
       pendingTurn = true;
@@ -384,12 +417,27 @@ class Controller implements AsrSink {
 
   String get _target => settings.str('general.target_lang', 'zh');
 
+  /// 这句话译成什么语言：面对面翻译时我说的译成对方的语言，对方说的译成我的语言。
+  String _targetFor(Entry e) => faceToFace ? (e.speaker == Speaker.me ? f2fOtherLang : f2fMyLang) : _target;
+
+  String _sourceFor(Entry e) =>
+      faceToFace ? (e.speaker == Speaker.me ? f2fMyLang : f2fOtherLang) : settings.str('general.source_lang', 'en');
+
+  /// 这句话里出现的术语（中译英用中文术语，其他照旧用英文术语）。
+  Map<String, String> _termsFor(Entry e) {
+    if (!faceToFace) return glossary.termsIn(e.text);
+    final to = _targetFor(e);
+    if (hasCjk(e.text) && to == 'en') return glossary.zhTermsIn(e.text);
+    if (!hasCjk(e.text) && to == 'zh') return glossary.termsIn(e.text);
+    return const {};
+  }
+
   void _submitLive(String ch, Entry e) {
     final q = mtQueue;
     if (q == null || !_liveLocal) return;
-    if (ch == Speaker.me && !settings.flag('general.translate_me')) return;
+    if (!faceToFace && ch == Speaker.me && !settings.flag('general.translate_me')) return;
     if (utteranceSize(e.text) < settings.integer('translation.live_min_words', 2)) return;
-    q.submitLive(ch, e.id, hyMtPrompt(e.text, _target, terms: glossary.termsIn(e.text)));
+    q.submitLive(ch, e.id, hyMtPrompt(e.text, _targetFor(e), terms: _termsFor(e)));
   }
 
   List<String> _contextFor(Entry e, {int n = 2}) {
@@ -405,11 +453,11 @@ class Controller implements AsrSink {
     final q = mtQueue;
     final llmOk = llm.ready('translate');
     if (q != null && (_finalLocal || !llmOk)) {
-      q.submitFinal(e.id, hyMtPrompt(e.text, _target, terms: glossary.termsIn(e.text), context: _contextFor(e)), kind: 'final');
+      q.submitFinal(e.id, hyMtPrompt(e.text, _targetFor(e), terms: _termsFor(e), context: _contextFor(e)), kind: 'final');
       return;
     }
     if (q != null && _liveLocal) {
-      q.submitFinal(e.id, hyMtPrompt(e.text, _target, terms: glossary.termsIn(e.text)), kind: 'live');
+      q.submitFinal(e.id, hyMtPrompt(e.text, _targetFor(e), terms: _termsFor(e)), kind: 'live');
     }
     translateLlm(e);
   }
@@ -439,9 +487,18 @@ class Controller implements AsrSink {
       for (final x in state.entries)
         if (x.isFinal && x.speaker == Speaker.other && x.id < e.id) x.text,
     ];
-    final msgs = e.speaker == Speaker.me
-        ? translateMineMessages(pc, e.text)
-        : translateMessages(pc, e.text, context.sublist(context.length > 3 ? context.length - 3 : 0), glossary.terms);
+    final List<Msg> msgs;
+    if (faceToFace) {
+      final ctx = [
+        for (final x in state.entries)
+          if (x.isFinal && x.id < e.id && x.text.isNotEmpty) x.text,
+      ];
+      msgs = f2fTranslateMessages(_sourceFor(e), _targetFor(e), e.text, ctx, _termsFor(e));
+    } else {
+      msgs = e.speaker == Speaker.me
+          ? translateMineMessages(pc, e.text)
+          : translateMessages(pc, e.text, context.sublist(context.length > 3 ? context.length - 3 : 0), glossary.terms);
+    }
     final acc = StringBuffer();
     var lastEmit = 0.0;
     try {
@@ -478,11 +535,95 @@ class Controller implements AsrSink {
     e.transDone = done;
     if (done) {
       session?.logEvent('translation', {'id': e.id, 'trans': e.trans});
-      if (phone && running && settings.flag('mobile.tts') && e.speaker == Speaker.other && tts != null) {
+      if (faceToFace) {
+        _f2fSpeak(e);
+      } else if (phone && running && settings.flag('mobile.tts') && e.speaker == Speaker.other && tts != null) {
         unawaited(tts!.speak(e.trans, lang: _target, rate: settings.number('mobile.tts_rate', 0.5)));
       }
     }
     state.touch(e);
+  }
+
+  // ------------------------------------------------------------ 面对面翻译
+  /// 打开面对面翻译页面时调用：清掉屏幕上的旧内容，按设置决定自动还是手动分说话人。
+  void enterFaceToFace() {
+    _f2fGen++;
+    if (running || starting) return;
+    faceToFace = true;
+    f2fSpeaker = settings.str('f2f.mode', 'auto') == 'manual' ? Speaker.me : 'auto';
+    state.clearAll();
+    _idleFrom = _nextId;
+  }
+
+  /// 离开面对面翻译页面：结束会话（保存记录），回到普通同传。
+  Future<void> leaveFaceToFace() async {
+    final gen = _f2fGen;
+    await stop();
+    await tts?.stop();
+    // 离开后马上又打开了面对面页面：保持面对面状态
+    if (gen != _f2fGen) return;
+    faceToFace = false;
+    f2fSpeaker = 'auto';
+    state.clearAll();
+  }
+
+  /// 手动指定谁在说（Speaker.me / Speaker.other），auto 改回按语言自动分。正在说的这句也跟着改。
+  void setF2fSpeaker(String who) {
+    f2fSpeaker = who;
+    final e = openEntry[Speaker.other];
+    if (e != null && !e.isFinal) {
+      _f2fAssign(e);
+      state.touch(e);
+    }
+    state.metaChanged();
+  }
+
+  /// 我打字或点常用句：当作我说的话，译成对方的语言（没开始收音也可以）。
+  Entry? f2fSay(String text) => addTyped(Speaker.me, text);
+
+  /// 这句话是谁说的：手动指定时听指定的，自动时按文字判断；改了说话人就清掉按原来方向翻的译文。
+  void _f2fAssign(Entry e) {
+    final who = f2fSpeaker == Speaker.me || f2fSpeaker == Speaker.other
+        ? f2fSpeaker
+        : whoSays(e.text, myLang: f2fMyLang, otherLang: f2fOtherLang, fallback: e.speaker);
+    if (who == e.speaker) return;
+    e.speaker = who;
+    e.trans = '';
+    e.transLive = '';
+    e.transDone = false;
+  }
+
+  void _f2fSpeak(Entry e) {
+    if (tts == null || e.trans.isEmpty || e.trans.startsWith('（翻译失败') || !_spoken.add(e.id)) return;
+    final mine = e.speaker == Speaker.me;
+    if (!settings.flag(mine ? 'f2f.tts_me' : 'f2f.tts_other', mine)) return;
+    unawaited(speakMuted(e.trans, _targetFor(e)));
+  }
+
+  /// 再读一遍某句的译文（点上半屏的句子）。
+  Future<void> respeak(Entry e) => e.trans.isEmpty ? Future.value() : speakMuted(e.trans, _targetFor(e));
+
+  /// 朗读：排队一句一句读；读的时候（和读完后 0.35 秒）麦克风送静音。
+  Future<void> speakMuted(String text, String lang) {
+    final t = tts;
+    if (t == null || text.trim().isEmpty) return Future.value();
+    final rate = settings.number('f2f.tts_rate', 0.5);
+    final f = _ttsTail.then((_) async {
+      _muted++;
+      state.metaChanged();
+      try {
+        // 语音引擎卡住时也要恢复收音
+        final limit = Duration(seconds: (5 + text.length / 5).clamp(5, 60).round());
+        await t.speak(text, lang: lang, rate: rate).timeout(limit, onTimeout: () {});
+      } catch (_) {
+      } finally {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        _muted--;
+        state.metaChanged();
+      }
+    });
+    _ttsTail = f;
+    return f;
   }
 
   /// 按设置加载本地翻译模型。失败或没下载时只用大模型翻译，不影响其他功能。
@@ -684,7 +825,10 @@ class Controller implements AsrSink {
       state.setHint(_ruleHint(reason), '卡壳提示 · $reason');
       return;
     }
-    final msgs = stallHintMessages(pc, await background(), latestQuestionText(), myTextSinceQuestion(), reason);
+    // 本地小模型：短提示词、不带背景资料（CPU 上读长资料很慢，2B 模型也容易被带偏）
+    final msgs = llm.usesLocal('assistant')
+        ? stallHintMessagesLocal(pc, latestQuestionText(), myTextSinceQuestion(), reason)
+        : stallHintMessages(pc, await background(), latestQuestionText(), myTextSinceQuestion(), reason);
     await _streamHint(msgs, '卡壳提示 · $reason');
   }
 
@@ -697,7 +841,9 @@ class Controller implements AsrSink {
       _showHintError(noLlmHelp);
       return;
     }
-    final msgs = expressMessages(pc, await background(), query, latestQuestionText());
+    final msgs = llm.usesLocal('assistant')
+        ? expressMessagesLocal(pc, query)
+        : expressMessages(pc, await background(), query, latestQuestionText());
     await _streamHint(msgs, title);
   }
 
@@ -857,21 +1003,26 @@ class Controller implements AsrSink {
     settings.section('vad'),
     settings.str('general.source_lang'),
     demo,
+    faceToFace,
+    // 本地识别自动判断语言，换语言不用重新加载；云端识别的语言提示要重新连接
+    if (faceToFace && settings.str('asr.backend', 'local') != 'local') [f2fMyLang, f2fOtherLang],
   ]);
 
   AsrEngine _createEngine(bool demo) {
     if (demo) {
-      return SimulateEngine(meeting ? demoMeeting : demoInterview, speed: demoSpeed, clock: () => sessionTime);
+      final script = faceToFace ? demoFaceToFace : (meeting ? demoMeeting : demoInterview);
+      return SimulateEngine(script, speed: demoSpeed, clock: () => sessionTime);
     }
     final backend = settings.str('asr.backend', 'local');
-    final src = settings.str('general.source_lang', 'en');
+    // 面对面翻译：两种语言都要听，识别自动判断语言
+    final src = faceToFace ? 'auto' : settings.str('general.source_lang', 'en');
     switch (backend) {
       case 'dashscope':
         return DashScopeEngine(
           apiKey: settings.str('asr.dashscope.api_key'),
           model: settings.str('asr.dashscope.model', 'paraformer-realtime-v2'),
           url: settings.str('asr.dashscope.ws_url', 'wss://dashscope.aliyuncs.com/api-ws/v1/inference'),
-          languageHints: [src],
+          languageHints: faceToFace ? [f2fMyLang, f2fOtherLang] : [src],
           vocabularyId: settings.str('asr.dashscope.vocabulary_id'),
           maxSentenceSilenceMs: (settings.number('vad.silence_end_s', 0.6) * 1000).round().clamp(200, 6000),
         );
@@ -880,13 +1031,13 @@ class Controller implements AsrSink {
           baseUrl: settings.str('asr.openai_compat.base_url'),
           apiKey: settings.str('asr.openai_compat.api_key'),
           model: settings.str('asr.openai_compat.model'),
-          language: src,
+          language: faceToFace ? '' : src,
           prompt: asrPrompt(glossary.terms, me: false, meeting: meeting),
           silenceEnd: settings.number('vad.silence_end_s', 0.6),
           maxSegment: settings.number('vad.max_segment_s', 12),
         );
       default:
-        final spec = modelById(settings.str('asr.local.model', phone ? 'sensevoice' : 'parakeet-v2'));
+        final spec = _asrSpec;
         if (spec == null || spec.kind != 'asr') throw Exception('识别模型设置有误，请在 设置 → 语音识别 里重新选择');
         final store = ModelStore(paths.models);
         final files = spec.asrType == 'sensevoice'
@@ -916,7 +1067,9 @@ class Controller implements AsrSink {
     }
   }
 
-  ModelSpec? get _asrSpec => modelById(settings.str('asr.local.model', phone ? 'sensevoice' : 'parakeet-v2'));
+  /// 面对面翻译要同时听中文和外语，本地识别固定用 SenseVoice（自动判断中、英、日、韩、粤语）。
+  ModelSpec? get _asrSpec =>
+      faceToFace ? modelById('sensevoice') : modelById(settings.str('asr.local.model', phone ? 'sensevoice' : 'parakeet-v2'));
 
   /// 本地识别模型没下载、或文件不完整（没下完、下到了错误网页）时，删掉坏文件重新下载。
   Future<void> _ensureAsrModel() async {
@@ -1025,7 +1178,7 @@ class Controller implements AsrSink {
         await mtReady;
       }
       // 没配置大模型：翻译模型好了之后再在后台准备本地小模型（表达助手、模拟面试用）
-      if (!demo && !llm.ready('assistant') && llm.localAllowed('assistant')) {
+      if (!demo && !faceToFace && !llm.ready('assistant') && llm.localAllowed('assistant')) {
         unawaited(mtReady.then((_) => ensureLocalLlm(download: settings.flag('llm.local_auto_download'))));
       }
     } catch (e) {
@@ -1042,16 +1195,36 @@ class Controller implements AsrSink {
   }
 
   void _startCapture({required bool mock, required bool demo}) {
-    state.clearAll();
+    if (faceToFace) {
+      // 上次停止后打字、点常用句加的句子留着，算进这次的记录
+      final keep = [for (final e in state.entries) if (e.id >= _idleFrom && e.isFinal) e];
+      state.clearAll();
+      for (final e in keep) {
+        state.putEntry(e);
+      }
+    } else {
+      state.clearAll();
+      _nextId = 1;
+      _spoken.clear();
+    }
     openEntry.clear();
     voice.clear();
-    _nextId = 1;
     selectedTurn = null;
     pendingTurn = false;
     meTurnWords = 0;
     lastAnswer = ('', '');
     mtQueue?.clear();
-    session = SessionWriter(paths.sessions, mock: mock, meeting: meeting, phone: phone);
+    session = SessionWriter(
+      paths.sessions,
+      mock: mock,
+      meeting: meeting,
+      phone: phone,
+      f2f: faceToFace,
+      langs: faceToFace ? '$f2fMyLang<>$f2fOtherLang' : '${settings.str('general.source_lang', 'en')}>$_target',
+    );
+    for (final e in state.entries) {
+      session!.logEntry(e);
+    }
     final record = settings.flag('audio.record', !phone) && !demo;
     final chans = mock ? [Speaker.me] : channels;
     _clock
@@ -1086,12 +1259,12 @@ class Controller implements AsrSink {
       ..mode = settings.str('general.mode', 'interview')
       ..sourceLang = settings.str('general.source_lang', 'en')
       ..targetLang = _target;
-    session!.logEvent('start', {'mock': mock, 'asr': engine!.name, 'device': engine!.device});
-    status('已开始${mock ? '模拟面试' : ''}（${engine!.name}），记录保存在 ${session!.folder}');
+    session!.logEvent('start', {'mock': mock, 'f2f': faceToFace, 'asr': engine!.name, 'device': engine!.device});
+    status('已开始${mock ? '模拟面试' : (faceToFace ? '面对面翻译' : '')}（${engine!.name}），记录保存在 ${session!.folder}');
     _flagsChanged();
     clearErrors();
     final tips = weak.top(3);
-    if (tips.isNotEmpty && !mock && !meeting && !phone) {
+    if (tips.isNotEmpty && !mock && !meeting && !phone && !faceToFace) {
       state.setHint(tips.map((w) => '• ${asStr(w['tip'])}').join('\n'), '面试提醒');
     } else {
       state.setHint('', '');
@@ -1129,6 +1302,7 @@ class Controller implements AsrSink {
     }
     final s = session;
     session = null;
+    _idleFrom = _nextId;
     state.running = false;
     _flagsChanged();
     status('已停止，正在保存记录…');
@@ -1147,13 +1321,14 @@ class Controller implements AsrSink {
     }
     final nOther = entries.where((e) => e.isFinal && e.speaker == Speaker.other).length;
     final nMe = entries.where((e) => e.isFinal && e.speaker == Speaker.me).length;
-    if (_quitting || !settings.flag('general.auto_review', true) || nOther < 2) return;
+    // 面对面翻译是日常对话，不自动写纪要（记录页可以手动生成）
+    if (_quitting || s.f2f || !settings.flag('general.auto_review', true) || nOther < 2) return;
     if (!phone && !meeting && nMe < 1) return;
     if (!llm.ready('answer')) {
       status('没有配置大模型，跳过${meeting || phone ? '纪要' : '复盘'}');
       return;
     }
-    await writeReview(SessionInfo(s.folder, s.started, {'mock': s.mock, 'meeting': s.meeting, 'phone': s.phone}), entries: entries, mockQa: mockQa);
+    await writeReview(SessionInfo(s.folder, s.started, {'mock': s.mock, 'meeting': s.meeting, 'phone': s.phone, 'f2f': s.f2f}), entries: entries, mockQa: mockQa);
   }
 
   /// 生成复盘（面试）或纪要（会议、手机同传），写入 review.md。也可以在记录页手动生成。
@@ -1170,7 +1345,7 @@ class Controller implements AsrSink {
         sourceLang: c.sourceLang,
         targetLang: c.targetLang,
       );
-      final msgs = s.phone && !es.any((e) => e.speaker == Speaker.me)
+      final msgs = s.f2f || (s.phone && !es.any((e) => e.speaker == Speaker.me))
           ? summaryMessages(ctx, transcript)
           : reviewMessages(ctx, await background(), transcript, mock: s.mock);
       var md = await llm.complete('answer', msgs, temperature: 0.4, maxTokens: 3500);
@@ -1219,14 +1394,20 @@ class Controller implements AsrSink {
     }
   }
 
-  /// 手动加一句（手机上打字记录、测试用）。
-  void addTyped(String ch, String text) {
-    if (!running || text.trim().isEmpty) return;
-    final t = sessionTime;
+  /// 手动加一句（手机上打字记录、面对面翻译的常用句、测试用）。面对面翻译没开始收音时也可以加。
+  Entry? addTyped(String ch, String text) {
+    if ((!running && !faceToFace) || text.trim().isEmpty) return null;
+    final t = running ? sessionTime : 0.0;
     final e = _newEntry(ch, t, t, text: text.trim(), isFinal: true, source: 'typed');
     session?.logEntry(e);
-    translateFinal(e);
+    if (faceToFace && !running && mtQueue == null && !llm.ready('translate')) {
+      // 还没开始：本地翻译模型没加载时先加载（已下载才加载，不自动下载）
+      unawaited(ensureMt(download: false, force: true).then((_) => translateFinal(e)));
+    } else {
+      translateFinal(e);
+    }
     state.touch(e);
+    return e;
   }
 
   Entry addMockQuestion(String q) {

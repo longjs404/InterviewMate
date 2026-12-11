@@ -199,6 +199,18 @@ Map<String, dynamic> defaultSettings({bool mobile = false}) => {
     'last_host': '',
     'last_token': '',
   },
+  // 面对面翻译（手机竖屏）
+  'f2f': {
+    'my_lang': 'zh', // 我说的语言（下半屏显示成这种语言）
+    'other_lang': 'en', // 对方说的语言（上半屏显示成这种语言）
+    'mode': 'auto', // auto 按语言自动分谁在说 | manual 用按钮或音量键指定
+    'tts_me': true, // 朗读我说的话的译文给对方听（朗读时暂停收音）
+    'tts_other': false, // 朗读对方的话的译文（戴耳机时用）
+    'tts_rate': 0.5,
+    'font_scale': 1.0,
+    'show_source': true, // 下半屏附带对方的原文（小字）
+    'my_phrases': <String>[], // 自己加的常用句
+  },
 };
 
 /// 设置：一棵 JSON 树，按点号路径读写，保存成 settings.json（先写临时文件再替换）。

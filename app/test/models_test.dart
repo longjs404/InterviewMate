@@ -10,6 +10,7 @@ import 'package:interviewmate/audio/wav.dart';
 import 'package:interviewmate/core/controller.dart';
 import 'package:interviewmate/core/live_state.dart';
 import 'package:interviewmate/core/paths.dart';
+import 'package:interviewmate/core/prompts.dart';
 import 'package:interviewmate/core/settings.dart';
 import 'package:interviewmate/llm/llm.dart';
 import 'package:interviewmate/llm/local_llm.dart';
@@ -150,6 +151,22 @@ void main() {
       {'role': 'user', 'content': 'Translate to English: 这个方法更稳健'},
     ], maxTokens: 30);
     expect(r, matches(RegExp('[A-Za-z]{3,}')));
+    // 卡壳提示（本地小模型用的短提示词）：照格式给出英文接着说的话
+    sw.reset();
+    final hint = await svc.complete(
+      'assistant',
+      stallHintMessagesLocal(
+        PromptCtx.of(s),
+        'How do you correct the precipitation input for high mountain basins?',
+        'We mainly use gauge observations and the',
+        '话说到一半停住了',
+      ),
+      maxTokens: 300,
+      temperature: 0.5,
+    );
+    // ignore: avoid_print
+    print('[qwen3.5-2b] 卡壳提示 ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s：\n$hint');
+    expect(hint, matches(RegExp(r'^\s*1\.\s*.*[A-Za-z]{3,}', multiLine: true)));
     await llm.dispose();
   }, skip: _models == null || !_has('qwen3.5-2b-q4') ? '没有模型 qwen3.5-2b-q4' : null, timeout: const Timeout(Duration(minutes: 5)));
 }

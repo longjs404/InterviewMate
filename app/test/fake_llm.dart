@@ -21,6 +21,11 @@ class FakeLlm {
     final msgs = (body['messages'] as List).cast<Map>();
     final system = msgs.where((m) => m['role'] == 'system').map((m) => m['content'] as String).join('\n');
     final user = msgs.lastWhere((m) => m['role'] == 'user')['content'] as String;
+    if (system.contains('talk face to face')) {
+      final to = RegExp(r'spoken (.+?) that is easy').firstMatch(system)?.group(1) ?? '?';
+      final src = user.split('Translate:\n').last.trim();
+      return '[$to] $src';
+    }
     if (system.contains('simultaneous interpreter')) {
       final src = user.split('Translate:\n').last.trim();
       return '译文：${src.length > 20 ? src.substring(0, 20) : src}';

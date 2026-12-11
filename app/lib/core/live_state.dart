@@ -26,7 +26,9 @@ class Entry {
   });
 
   final int id;
-  final String speaker;
+
+  /// 面对面翻译时按说的语言改成我或对方，其他时候不变。
+  String speaker;
   double t0;
   double t1;
 
@@ -75,6 +77,7 @@ class Entry {
   );
 
   void updateFrom(Entry o) {
+    speaker = o.speaker;
     t0 = o.t0;
     t1 = o.t1;
     text = o.text;

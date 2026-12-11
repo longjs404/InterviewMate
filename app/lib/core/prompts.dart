@@ -86,6 +86,22 @@ List<Msg> translateMineMessages(PromptCtx c, String text) {
   ];
 }
 
+/// 面对面翻译（日常场景）：from、to 是语言代码；context 是前面几句（双方的原话），只作参考。
+List<Msg> f2fTranslateMessages(String from, String to, String text, List<String> context, Map<String, String> terms) {
+  String name(String code) => code == 'zh' ? 'Simplified Chinese' : langOf(code).en;
+  final system =
+      'You are an interpreter helping two people talk face to face in everyday situations '
+      '(travel, shopping, restaurants, hotels, campus life, chatting at conferences). '
+      'Translate the ${name(from)} utterance into natural, polite, spoken ${name(to)} that is easy to '
+      'understand when read on a phone screen or read aloud. Keep the meaning and the tone; do not add '
+      'anything. The source comes from speech recognition and may contain errors; translate the most '
+      'plausible intended meaning. Output only the ${name(to)} translation.'
+      '${terms.isEmpty ? '' : '\nTerms: ${glossaryText(terms)}'}';
+  final ctx = context.length > 4 ? context.sublist(context.length - 4) : context;
+  final user = '${ctx.isNotEmpty ? 'Previous lines (context only, do not translate):\n${ctx.join('\n')}\n\n' : ''}Translate:\n$text';
+  return [sys(system), usr(user)];
+}
+
 // ---------------------------------------------------------------- 本地翻译模型（腾讯混元 Hy-MT3）
 /// Hy-MT 官方提示词：不用 system，只有一条 user。中文目标用中文模板，其他用英文模板。
 /// terms 是这句话里出现的术语（原文 → 译文），context 是前文（只作参考，不翻译）。
@@ -288,6 +304,43 @@ List<Msg> stallHintMessages(PromptCtx c, String background, String question, Str
       'Detected problem: $reason';
   return [sys(system), usr(user)];
 }
+
+/// 本地小模型（2B）用的卡壳提示：提示词短、不带背景资料，英译中时附一个示例，小模型更容易照格式写。
+List<Msg> stallHintMessagesLocal(PromptCtx c, String question, String said, String reason) {
+  final example = c.sourceLang == 'en' && c.targetLang == 'zh';
+  final system =
+      'You are a speaking coach. The user is stuck while speaking ${c.src} in ${c.scene} about ${c.domain}. '
+      'Write three short ${c.src} sentences the user can say next, continuing from exactly where they stopped. '
+      'Each sentence has at most 15 words and is followed by its ${c.noteLang} translation on the next line. '
+      'Then list three useful ${c.src} terms with ${c.noteLang}. Use exactly this format:\n'
+      '【接着说】\n1. ${c.src} sentence\n   ${c.noteLang}\n2. ...\n3. ...\n【术语】term（${c.noteLang}）; term（${c.noteLang}）; term（${c.noteLang}）';
+  final user =
+      '${c.meeting ? 'Others said' : 'Question'}: ${question.isEmpty ? '(unknown)' : question}\n'
+      'User said so far: ${said.isEmpty ? '(nothing yet)' : said}\nProblem: $reason';
+  return [
+    sys(system),
+    if (example) ...[
+      usr('Question: How does permafrost thaw affect runoff in your basin?\nUser said so far: We found that the thaw\nProblem: 话说到一半停住了'),
+      asst('【接着说】\n'
+          '1. deepens the active layer and increases baseflow in late summer.\n'
+          '   使活动层加深，夏末基流增加。\n'
+          '2. In other words, more meltwater reaches the river through the ground.\n'
+          '   也就是说，更多融水经由地下进入河流。\n'
+          '3. We are now quantifying this effect with a coupled model.\n'
+          '   我们正在用耦合模型量化这个影响。\n'
+          '【术语】active layer（活动层）; baseflow（基流）; meltwater（融水）'),
+    ],
+    usr(user),
+  ];
+}
+
+/// 本地小模型用的中译英（本地翻译模型不可用时）。
+List<Msg> expressMessagesLocal(PromptCtx c, String query) => [
+  sys('Translate what the user wants to say into natural spoken ${c.src} for ${c.scene}. '
+      'Give two versions, each under 25 words, each followed by a one-line ${c.noteLang} note on tone. Format:\n'
+      '1. ${c.src} version\n   ${c.noteLang}说明\n2. ${c.src} version\n   ${c.noteLang}说明'),
+  usr(query),
+];
 
 String expressFormat(PromptCtx c) => '''Output format (plain text, no markdown symbols):
 1. ${c.src} version (natural spoken academic ${c.src})
