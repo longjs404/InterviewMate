@@ -994,7 +994,13 @@ IM_API int32_t im_capture_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8
     HGDIOBJ old = SelectObject(mem, bmp);
     ok = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT) ? 1 : 0;
     GdiFlush();
-    if (ok) std::memcpy(out, bits, static_cast<size_t>(w) * h * 4);
+    if (ok) {
+      // 屏幕截图没有透明度通道，统一设为不透明
+      const size_t n = static_cast<size_t>(w) * h;
+      uint32_t* src_px = static_cast<uint32_t*>(bits);
+      uint32_t* dst_px = reinterpret_cast<uint32_t*>(out);
+      for (size_t i = 0; i < n; i++) dst_px[i] = src_px[i] | 0xFF000000u;
+    }
     SelectObject(mem, old);
     DeleteObject(bmp);
   }

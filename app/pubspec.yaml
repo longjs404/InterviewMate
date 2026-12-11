@@ -41,8 +41,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/
+    - assets/glossary.yaml
     - assets/models/
+    - assets/icon/icon_256.png
 
 hooks:
   user_defines:

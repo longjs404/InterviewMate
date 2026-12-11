@@ -29,9 +29,13 @@ class Glossary {
   }
 
   static Future<Glossary> load(String path) async {
-    final f = File(path);
-    if (!await f.exists()) return Glossary();
-    return parse(await f.readAsString());
+    try {
+      final f = File(path);
+      if (!await f.exists()) return Glossary();
+      return parse(await f.readAsString());
+    } catch (_) {
+      return Glossary();
+    }
   }
 
   /// 写回 YAML（保留开头的说明）。
