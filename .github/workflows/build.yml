@@ -93,10 +93,14 @@ jobs:
           cache: true
       # 没配置正式签名时，用缓存里同一把调试钥匙签名，新版 APK 才能直接覆盖安装（不丢已下载的模型）。
       # 缓存 7 天没用会被清掉；想一直固定，请在仓库机密里配置 ANDROID_KEYSTORE_BASE64 和 ANDROID_KEY_PASSWORD。
-      - uses: actions/cache@v4
+      # 按分支保存一份，找不到时沿用其他分支（默认分支）里的同一把钥匙。
+      - name: 取出调试签名钥匙
+        id: keystore
+        uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+          key: android-debug-keystore-v1-${{ github.ref_name }}
+          restore-keys: android-debug-keystore-v1
       - name: 签名
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -134,6 +138,13 @@ jobs:
           if unzip -l "$APK" | grep -qE 'lib/(armeabi-v7a|x86|x86_64)/'; then echo "::error::APK 里有多余的 ABI"; exit 1; fi
           mkdir -p ../dist
           cp "$APK" "../dist/InterviewMate-${VERSION}-${{ github.run_number }}.apk"
+      - name: 保存调试签名钥匙
+        if: steps.keystore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1-${{ github.ref_name }}
       - uses: actions/upload-artifact@v4
         with:
           name: dist-android
@@ -240,7 +251,7 @@ jobs:
 
   release:
     name: 发布到 Releases（latest）
-    if: github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/v'))
     needs: [android, windows]
     runs-on: ubuntu-latest
     permissions:
