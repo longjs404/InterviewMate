@@ -45,13 +45,17 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // 只打 64 位 ARM（现在的手机基本都是）；识别和扫码插件自带的 32 位、x86 运行库不打包，APK 小一半
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
         }
     }
 
     packaging {
-        // 模型推理库较大，保持压缩前的 .so 原样放进 APK（安装时不用再解压一份）
+        // 运行库压缩后放进 APK，下载的安装包更小
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
         }
     }
 }

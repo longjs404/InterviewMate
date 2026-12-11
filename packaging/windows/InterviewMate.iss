@@ -37,6 +37,49 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 #endif
 
+; 运行环境里没有官方中文语言文件时，安装向导里常见的字改成中文
+[Messages]
+SetupAppTitle=安装
+SetupWindowTitle=安装 - %1
+UninstallAppTitle=卸载
+UninstallAppFullTitle=卸载 %1
+ExitSetupTitle=退出安装
+ExitSetupMessage=安装还没有完成。现在退出的话，程序不会被安装。%n%n确定要退出吗？
+ButtonBack=< 上一步(&B)
+ButtonNext=下一步(&N) >
+ButtonInstall=安装(&I)
+ButtonOK=确定
+ButtonCancel=取消
+ButtonYes=是(&Y)
+ButtonNo=否(&N)
+ButtonFinish=完成(&F)
+ButtonBrowse=浏览(&B)…
+WizardSelectDir=选择安装位置
+SelectDirDesc=要把 [name] 安装到哪里？
+SelectDirLabel3=安装程序会把 [name] 安装到下面的文件夹。
+SelectDirBrowseLabel=点“下一步”继续。要换一个文件夹，点“浏览”。
+WizardSelectTasks=选择附加任务
+SelectTasksDesc=还要做哪些事？
+SelectTasksLabel2=勾选安装 [name] 时要一起做的事，然后点“下一步”。
+WizardReady=准备安装
+ReadyLabel1=已经准备好在这台电脑上安装 [name]。
+ReadyLabel2a=点“安装”开始安装；要检查或修改设置，点“上一步”。
+ReadyLabel2b=点“安装”开始安装。
+ReadyMemoDir=安装位置：
+ReadyMemoTasks=附加任务：
+WizardInstalling=正在安装
+InstallingLabel=正在安装 [name]，请稍候。
+StatusExtractFiles=正在解压文件…
+StatusCreateIcons=正在创建快捷方式…
+StatusClosingApplications=正在关闭正在运行的程序…
+FinishedHeadingLabel=[name] 安装完成
+FinishedLabelNoIcons=已经在这台电脑上装好了 [name]。
+FinishedLabel=已经在这台电脑上装好了 [name]，可以从开始菜单打开。
+ClickFinish=点“完成”退出安装程序。
+ConfirmUninstall=确定要删除 %1 吗？设置、记录和下载的模型会保留。
+UninstallStatusLabel=正在从电脑上删除 %1，请稍候。
+UninstalledAll=%1 已经从电脑上删除。
+
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 Name: "firewall"; Description: "允许手机通过局域网连接（添加 Windows 防火墙规则，需要管理员确认一次）"

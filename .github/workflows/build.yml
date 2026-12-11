@@ -82,7 +82,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -215,11 +215,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           & $iscc "/DAppVersion=$env:VERSION" "/DBuildNumber=${{ github.run_number }}" packaging\windows\InterviewMate.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # 便携版：exe 旁边有 data 文件夹时，设置、记录和模型都存在里面，整个文件夹可以拷走直接用
+          # 便携版：exe 旁边有 userdata 文件夹时，设置、记录和模型都存在里面，整个文件夹可以拷走直接用
+          # （exe 旁边的 data 文件夹是 Flutter 自己的资源）
           $stage = "$env:RUNNER_TEMP\portable\InterviewMate"
-          New-Item -ItemType Directory -Force -Path "$stage\data" | Out-Null
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" $stage
-          "InterviewMate portable: settings, records and downloaded models are kept in this data folder." | Set-Content -Encoding utf8NoBOM "$stage\data\README.txt"
+          New-Item -ItemType Directory -Force -Path "$stage\userdata" | Out-Null
+          "InterviewMate portable: settings, records and downloaded models are kept in this userdata folder." | Set-Content -Encoding utf8NoBOM "$stage\userdata\README.txt"
           Compress-Archive -Path "$env:RUNNER_TEMP\portable\InterviewMate" -DestinationPath "dist\InterviewMate-$env:VERSION-portable.zip"
           Get-ChildItem dist | Format-Table Name, Length
       - uses: actions/upload-artifact@v4

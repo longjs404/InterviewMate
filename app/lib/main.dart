@@ -13,6 +13,15 @@ import 'ui/common.dart';
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final app = await AppServices.init(args);
+  // 意外错误记到 logs/crash.log，程序继续运行
+  FlutterError.onError = (d) {
+    FlutterError.presentError(d);
+    app.logError(d.exception, d.stack);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    app.logError(e, st);
+    return true;
+  };
   runApp(InterviewMateApp(app));
 }
 

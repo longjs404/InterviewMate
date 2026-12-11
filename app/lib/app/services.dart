@@ -111,7 +111,35 @@ class AppServices {
     await s._firstRun();
     s.models = ModelJobs(settings, () => s.paths.models);
     s._createController();
+    s._startLogFile();
     return s;
+  }
+
+  IOSink? _log;
+
+  /// 运行记录写到 logs/interviewmate.log（超过 2 MB 换新文件，旧的留一份），出问题时可以把它发出来。
+  void _startLogFile() {
+    try {
+      final f = File(p.join(paths.logs, 'interviewmate.log'));
+      if (f.existsSync() && f.lengthSync() > 2 * 1024 * 1024) {
+        final old = File(p.join(paths.logs, 'interviewmate.old.log'));
+        if (old.existsSync()) old.deleteSync();
+        f.renameSync(old.path);
+      }
+      _log = f.openWrite(mode: FileMode.append);
+      _log!.writeln('==== ${stamp(DateTime.now())} InterviewMate $appVersion（${Platform.operatingSystem} ${Platform.operatingSystemVersion}），数据文件夹 ${paths.root}');
+      ctl.logStream.listen((l) => _log?.writeln(l));
+    } catch (e) {
+      debugPrint('log file: $e');
+    }
+  }
+
+  /// 意外错误写到 logs/crash.log（带调用栈）。
+  void logError(Object error, StackTrace? stack) {
+    try {
+      File(p.join(paths.logs, 'crash.log')).writeAsStringSync('==== ${stamp(DateTime.now())} $appVersion\n$error\n${stack ?? ''}\n', mode: FileMode.append);
+      _log?.writeln('[错误] $error');
+    } catch (_) {}
   }
 
   /// 第一次运行：复制默认术语表、语音检测模型、知识库说明。
@@ -278,6 +306,12 @@ class AppServices {
     } catch (e) {
       debugPrint('quit: $e');
     }
+    try {
+      _log?.writeln('==== ${stamp(DateTime.now())} 退出');
+      await _log?.flush();
+      await _log?.close();
+    } catch (_) {}
+    _log = null;
     if (!closeWindow) return;
     if (Platform.isWindows && native != null) {
       native!.mainClose();

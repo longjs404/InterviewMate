@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 /// 数据文件夹：
-///   Windows：exe 旁边有 data 文件夹（便携版）就用它，否则 %LOCALAPPDATA%\InterviewMate
+///   Windows：exe 旁边有 userdata 文件夹（便携版）就用它，否则 %LOCALAPPDATA%\InterviewMate
 ///   安卓：应用私有目录
 /// 里面有 settings.json、glossary.yaml、knowledge/、profile/、sessions/、models/、logs/
 class AppPaths {
@@ -28,13 +28,16 @@ class AppPaths {
     }
   }
 
-  /// Windows：便携版（exe 旁边有 data 文件夹）或 %LOCALAPPDATA%\InterviewMate。
+  /// Windows：便携版（exe 旁边有 userdata 文件夹）或 %LOCALAPPDATA%\InterviewMate。
+  /// exe 旁边的 data 文件夹是 Flutter 自己的资源，不能用来放用户数据。
   static String windowsRoot() {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
-    final portable = Directory(p.join(exeDir, 'data'));
+    final portable = Directory(p.join(exeDir, portableFolder));
     if (portable.existsSync()) return portable.path;
     final local = Platform.environment['LOCALAPPDATA'];
     if (local != null && local.isNotEmpty) return p.join(local, 'InterviewMate');
-    return p.join(exeDir, 'data');
+    return portable.path;
   }
+
+  static const portableFolder = 'userdata';
 }

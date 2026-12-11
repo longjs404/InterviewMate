@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../audio/wav.dart';
 import '../core/live_state.dart';
+import '../core/paths.dart';
 import '../core/session_store.dart';
 import '../core/util.dart';
 import '../lan/lan_client.dart';
@@ -35,6 +36,10 @@ Future<void> runAutotest(AppServices app, String outDir) async {
       ..set('translation.final_engine', 'llm')
       ..set('general.auto_review', false);
     report['overlays'] = app.overlays != null;
+    // 没加 --data 时的默认数据文件夹：不能落到 exe 旁边 Flutter 自己的 data 文件夹里
+    final defRoot = Platform.isWindows ? AppPaths.windowsRoot() : '';
+    report['default_data_dir'] = defRoot;
+    final defRootOk = !Platform.isWindows || p.basename(defRoot).toLowerCase() != 'data';
     report['hotkeys'] = app.shell?.hotkeyStatus;
     report['monitors'] = [for (final m in app.native?.monitors() ?? const []) '${m.x},${m.y} ${m.w}x${m.h} dpi ${m.dpi}${m.primary ? ' primary' : ''}'];
 
@@ -109,7 +114,7 @@ Future<void> runAutotest(AppServices app, String outDir) async {
     final sessions = SessionStore(app.paths.sessions).list();
     report['sessions'] = sessions.length;
     report['transcript_saved'] = sessions.isNotEmpty && sessions.first.file('transcript.md').existsSync();
-    report['ok'] = ok && (report['entries'] as int) > 0 && (lan == null || report['lan_connected'] == true) && (app.native?.available ?? true);
+    report['ok'] = ok && defRootOk && (report['entries'] as int) > 0 && (lan == null || report['lan_connected'] == true) && (app.native?.available ?? true);
   } catch (e, st) {
     report['error'] = '$e\n$st';
     report['ok'] = false;
