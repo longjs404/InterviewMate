@@ -251,7 +251,7 @@ jobs:
 
   release:
     name: 发布到 Releases（latest）
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [android, windows]
     runs-on: ubuntu-latest
     permissions:

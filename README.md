@@ -14,7 +14,7 @@
 | `InterviewMate-2.0.0-portable.zip` | Windows 便携版，解压即用，设置、记录和模型都在 `userdata` 文件夹里，可以放 U 盘 |
 | `InterviewMate-2.0.0-<编号>.apk` | 安卓 7.0 及以上（64 位手机） |
 
-每次往默认分支推送代码，GitHub 都会重新跑测试、打包并更新这个 latest 版本。
+每次往 main 分支推送代码，GitHub 都会重新跑测试、打包并更新这个 latest 版本。
 
 ## 电脑端
 
@@ -126,6 +126,6 @@ flutter run -d windows --dart-entrypoint-args=--demo   # 打开就进入演示
 
 命令行参数：`--demo` 演示，`--data=<文件夹>` 指定数据文件夹，`--wav-other=<wav>` 用音频文件代替对方的声音，`--autotest=<文件夹>` 自动测试后退出，`--phone-ui` 在电脑上用手机界面调试。
 
-GitHub Actions（`.github/workflows/build.yml`）每次推送都会跑：静态检查和全部测试；Linux 上用真实模型测试识别和翻译；Windows 上编译、跑自动测试（演示会话、浮窗截图、共享隐藏前后对比、手机连接）和本地模型实测（应用自己下载 Parakeet、SenseVoice、Hy-MT3，用测试音频跑完整流程），再打安装包和便携版；安卓打 APK。默认分支上的构建会发布到 Releases 的 latest。
+GitHub Actions（`.github/workflows/build.yml`）每次推送都会跑：静态检查和全部测试；Linux 上用真实模型测试识别和翻译；Windows 上编译、跑自动测试（演示会话、浮窗截图、共享隐藏前后对比、手机连接）和本地模型实测（应用自己下载 Parakeet、SenseVoice、Hy-MT3，用测试音频跑完整流程），再打安装包和便携版；安卓打 APK。main 分支上的构建会发布到 Releases 的 latest，其他分支只测试和打包。
 
 安卓签名：在仓库 Settings → Secrets and variables → Actions 里添加 `ANDROID_KEYSTORE_BASE64`（keystore 文件的 base64）和 `ANDROID_KEY_PASSWORD` 后用固定的正式签名；没配置时用 CI 缓存里的调试签名（缓存 7 天不用会失效，失效后新 APK 需要先卸载旧版再装）。
