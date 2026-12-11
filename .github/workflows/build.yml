@@ -1,0 +1,263 @@
+name: 测试与打包
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+
+jobs:
+  test:
+    name: 测试（静态检查、单元测试、界面截图）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: 中文字体（界面截图测试用）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-wqy-zenhei
+      - name: 静态检查与测试
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-screenshots
+          path: app/test/_out/
+          retention-days: 14
+
+  models:
+    name: 真实模型测试（Linux：SenseVoice、Parakeet、Hy-MT3）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: 下载模型和测试音频（Hugging Face）
+        run: |
+          set -euo pipefail
+          M="$RUNNER_TEMP/models"; W="$RUNNER_TEMP/wavs"
+          get() { mkdir -p "$(dirname "$2")"; curl -fL --retry 3 -sS -o "$2" "https://huggingface.co/$1"; ls -la "$2"; }
+          SV=csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09
+          get "$SV/resolve/main/model.int8.onnx" "$M/sensevoice/model.int8.onnx"
+          get "$SV/resolve/main/tokens.txt" "$M/sensevoice/tokens.txt"
+          get "$SV/resolve/main/test_wavs/en.wav" "$W/en.wav"
+          get "$SV/resolve/main/test_wavs/zh.wav" "$W/zh.wav"
+          PK=csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+          for f in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt; do get "$PK/resolve/main/$f" "$M/parakeet-v2/$f"; done
+          get tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf "$M/hy-mt3-1.8b-q4/Hy-MT3-1.8B-Q4_K_M.gguf"
+          echo "IM_MODELS_DIR=$M" >> "$GITHUB_ENV"
+          echo "IM_TEST_WAVS=$W" >> "$GITHUB_ENV"
+      - name: 识别和翻译
+        working-directory: app
+        run: |
+          flutter pub get
+          SO=$(find "${PUB_CACHE:-$HOME/.pub-cache}" -path '*sherpa_onnx_linux-*/linux/x64/libsherpa-onnx-c-api.so' | head -1)
+          echo "sherpa-onnx: $SO"
+          SHERPA_ONNX_LIB=$(dirname "$SO") flutter test test/models_test.dart --reporter expanded
+
+  android:
+    name: 安卓 APK
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      # 没配置正式签名时，用缓存里同一把调试钥匙签名，新版 APK 才能直接覆盖安装（不丢已下载的模型）。
+      # 缓存 7 天没用会被清掉；想一直固定，请在仓库机密里配置 ANDROID_KEYSTORE_BASE64 和 ANDROID_KEY_PASSWORD。
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+      - name: 签名
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/android/app/release.jks
+            ALIAS=$(keytool -list -keystore app/android/app/release.jks -storepass "$KEY_PASSWORD" 2>/dev/null | grep -m1 PrivateKeyEntry | cut -d, -f1)
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KEY_PASSWORD" "$ALIAS" "$KEY_PASSWORD" > app/android/app/key.properties
+            echo "使用正式签名（$ALIAS）"
+          else
+            echo "::warning::没有配置 ANDROID_KEYSTORE_BASE64，APK 用缓存的调试签名"
+            if [ ! -f ~/.android/debug.keystore ]; then
+              mkdir -p ~/.android
+              keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 12000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i fingerprint || true
+          fi
+      - name: 打包
+        working-directory: app
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
+          flutter pub get
+          flutter build apk --release --build-number=${{ github.run_number }} --target-platform android-arm64
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          ls -la "$APK"
+          unzip -l "$APK" | grep -E '\.so$'
+          # 检查识别（sherpa-onnx、onnxruntime）和翻译（llama.cpp）的运行库都打包进去了
+          for lib in libsherpa-onnx-c-api.so libonnxruntime.so; do
+            unzip -l "$APK" | grep -q "$lib" || { echo "::error::APK 里没有 $lib"; exit 1; }
+          done
+          unzip -l "$APK" | grep -qiE 'lib(llama|ggml)' || { echo "::error::APK 里没有 llama.cpp 运行库"; exit 1; }
+          mkdir -p ../dist
+          cp "$APK" "../dist/InterviewMate-${VERSION}-${{ github.run_number }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          path: dist/*.apk
+          retention-days: 30
+
+  windows:
+    name: Windows 安装包、便携版和自动测试
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: 版本号
+        shell: bash
+        run: |
+          VERSION=$(grep '^version:' app/pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: 编译
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build windows --release --build-number=${{ github.run_number }}
+      - name: 带上 VC++ 运行库
+        shell: pwsh
+        run: |
+          # 没装过运行库的电脑也能直接打开
+          $rel = "app\build\windows\x64\runner\Release"
+          foreach ($d in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") { Copy-Item "$env:WINDIR\System32\$d" $rel -ErrorAction Stop }
+          if (-not (Test-Path "$rel\InterviewMate.exe")) { Write-Error "没有找到 InterviewMate.exe"; exit 1 }
+          if (-not (Test-Path "$rel\im_native.dll")) { Write-Error "没有找到 im_native.dll"; exit 1 }
+          Get-ChildItem $rel -File | Sort-Object Length -Descending | Format-Table Name, Length
+      - name: 自动测试（演示会话、浮窗截图、共享隐藏、手机连接、保存记录）
+        shell: pwsh
+        run: |
+          $rel = "app\build\windows\x64\runner\Release"
+          $out = "$PWD\ci_out\autotest"; $data = "$PWD\ci_data\autotest"
+          New-Item -ItemType Directory -Force -Path $out, $data | Out-Null
+          $p = Start-Process -FilePath "$rel\InterviewMate.exe" -ArgumentList "--autotest=$out", "--data=$data" -PassThru
+          $null = $p.Handle
+          $done = $p.WaitForExit(300000)
+          Get-Content "$out\autotest.log" -ErrorAction SilentlyContinue
+          Get-Content "$out\report.json" -ErrorAction SilentlyContinue
+          if (-not $done) { Stop-Process -Id $p.Id -Force; Write-Error "自动测试超时"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "自动测试失败（退出码 $($p.ExitCode)）"; exit 1 }
+      - name: 本地模型实测（应用自己下载 Parakeet、SenseVoice、Hy-MT3，用测试音频跑识别和翻译）
+        shell: pwsh
+        run: |
+          $rel = "app\build\windows\x64\runner\Release"
+          $out = "$PWD\ci_out\modeltest"; $data = "$PWD\ci_data\modeltest"; $wavs = "$PWD\ci_data\wavs"
+          New-Item -ItemType Directory -Force -Path $out, $data, $wavs | Out-Null
+          # CI 在国外：直接从 Hugging Face 下载，不走国内镜像
+          '{"models": {"mirror": "https://huggingface.co"}, "lan": {"enabled": false}}' | Set-Content -Encoding utf8NoBOM "$data\settings.json"
+          $sv = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main/test_wavs"
+          curl.exe -fsSL --retry 3 -o "$wavs\en.wav" "$sv/en.wav"
+          curl.exe -fsSL --retry 3 -o "$wavs\zh.wav" "$sv/zh.wav"
+          if ($LASTEXITCODE -ne 0) { Write-Error "测试音频下载失败"; exit 1 }
+          $cases = @(
+            @{ asr = "parakeet-v2"; mt = "hy-mt3-1.8b-q4"; source = "en"; target = "zh"; wav = "$wavs\en.wav"; expect = @("tribal", "boy", "gold") },
+            @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; expect = @("开放时间") }
+          )
+          ConvertTo-Json -InputObject $cases -Depth 4 | Set-Content -Encoding utf8NoBOM "$out\cases.json"
+          Get-Content "$out\cases.json"
+          $p = Start-Process -FilePath "$rel\InterviewMate.exe" -ArgumentList "--model-test=$out", "--model-cases=$out\cases.json", "--data=$data" -PassThru
+          $null = $p.Handle
+          $done = $p.WaitForExit(1800000)
+          Get-Content "$out\modeltest.log" -ErrorAction SilentlyContinue
+          Get-Content "$out\model_report.json" -ErrorAction SilentlyContinue
+          if (-not $done) { Stop-Process -Id $p.Id -Force; Write-Error "模型实测超时"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "模型实测失败（退出码 $($p.ExitCode)）"; exit 1 }
+      - name: 安装包和便携版
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $iscc "/DAppVersion=$env:VERSION" "/DBuildNumber=${{ github.run_number }}" packaging\windows\InterviewMate.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # 便携版：exe 旁边有 data 文件夹时，设置、记录和模型都存在里面，整个文件夹可以拷走直接用
+          $stage = "$env:RUNNER_TEMP\portable\InterviewMate"
+          New-Item -ItemType Directory -Force -Path "$stage\data" | Out-Null
+          Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" $stage
+          "InterviewMate portable: settings, records and downloaded models are kept in this data folder." | Set-Content -Encoding utf8NoBOM "$stage\data\README.txt"
+          Compress-Archive -Path "$env:RUNNER_TEMP\portable\InterviewMate" -DestinationPath "dist\InterviewMate-$env:VERSION-portable.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-output
+          path: ci_out/
+          retention-days: 14
+
+  release:
+    name: 发布到 Releases（latest）
+    if: github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/v'))
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/* --title "InterviewMate $GITHUB_REF_NAME" --notes "正式版 $GITHUB_REF_NAME。Windows 装 InterviewMate-Setup（或解压便携版）；手机装 .apk。"
+          else
+            gh release delete latest --yes --cleanup-tag || true
+            gh release create latest dist/* --prerelease --target "$GITHUB_SHA" \
+              --title "最新构建 #${{ github.run_number }}" \
+              --notes "分支 ${GITHUB_REF_NAME} 最新提交 ${GITHUB_SHA::7} 自动打包，已通过单元测试、Windows 自动测试和本地模型实测。Windows 装 InterviewMate-Setup（或解压便携版 zip）；安卓手机装 .apk。用法见仓库首页说明。"
+          fi

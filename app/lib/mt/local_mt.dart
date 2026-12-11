@@ -95,18 +95,45 @@ class LlamaTranslator {
 
   Future<void> load(String modelPath, {bool gpu = true, int contextSize = 2048}) async {
     await dispose();
-    final engine = await LlamaEngine.load(
-      LlamaModel(ModelSource.path(modelPath)),
-      params: ModelParams(contextSize: contextSize, device: gpu ? ComputeDevice.auto : ComputeDevice.cpu),
-    );
-    _engine = engine;
     path = modelPath;
-    device = gpu ? '自动（有显卡时用显卡）' : 'CPU';
+    if (gpu) {
+      // 先试显卡；显卡驱动或运行库有问题时（加载或第一次推理报错）自动退回 CPU
+      try {
+        await _open(modelPath, ComputeDevice.auto, contextSize);
+        await _warmUp();
+        device = await _describe();
+        return;
+      } catch (_) {
+        await dispose();
+      }
+    }
+    await _open(modelPath, ComputeDevice.cpu, contextSize);
+    await _warmUp();
+    device = await _describe(cpuOnly: true);
+  }
+
+  Future<void> _open(String modelPath, ComputeDevice dev, int contextSize) async {
+    _engine = await LlamaEngine.load(
+      LlamaModel(ModelSource.path(modelPath)),
+      params: ModelParams(contextSize: contextSize, device: dev),
+    );
+  }
+
+  Future<void> _warmUp() => translate('将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\nHello.', live: true);
+
+  /// 实际用的是显卡还是 CPU（显示在设置检查和状态栏里）。
+  Future<String> _describe({bool cpuOnly = false}) async {
+    final e = _engine;
+    if (e == null) return '';
+    if (cpuOnly) return 'CPU';
     try {
-      final caps = await engine.capabilities;
-      device = '${caps.isSupported ? '' : '（未知）'}${gpu ? '自动' : 'CPU'}';
-    } catch (_) {}
-    await translate('将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\nHello.', live: true);
+      final layers = await e.getResolvedGpuLayers();
+      final name = await e.getBackendName();
+      if (layers != null && layers > 0) return '显卡（$name，$layers 层）';
+      return 'CPU${name.isNotEmpty && name.toLowerCase() != 'cpu' ? '（$name 可用但未启用）' : ''}';
+    } catch (_) {
+      return '自动';
+    }
   }
 
   Future<String> translate(String prompt, {required bool live}) async {

@@ -490,7 +490,7 @@ class Controller implements AsrSink {
       mt = tr;
       _mtKey = key;
       mtQueue = MtQueue(tr.translate, _onMtResult, onError: (e) => status('本地翻译出错：$e'));
-      status('本地翻译模型已就绪（${spec.label}）');
+      status('本地翻译模型已就绪（${spec.label}，${tr.device}）');
     } catch (e) {
       status('本地翻译模型不可用：$e。将只使用大模型翻译。');
     } finally {

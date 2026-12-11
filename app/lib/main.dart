@@ -48,6 +48,11 @@ class _InterviewMateAppState extends State<InterviewMateApp> {
   Future<void> _startDesktop() async {
     await app.startDesktop(showWindow: () => app.native?.mainShow(1));
     final opts = app.opts;
+    if (opts.get('model-test') != null) {
+      final dir = opts.get('model-test')!;
+      unawaited(runModelTest(app, dir.isEmpty ? '${app.paths.root}${Platform.pathSeparator}modeltest' : dir, opts.get('model-cases') ?? 'cases.json'));
+      return;
+    }
     if (opts.autotest != null) {
       unawaited(runAutotest(app, opts.autotest!.isEmpty ? '${app.paths.root}${Platform.pathSeparator}autotest' : opts.autotest!));
       return;

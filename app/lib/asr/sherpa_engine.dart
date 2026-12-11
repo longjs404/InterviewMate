@@ -368,13 +368,16 @@ String _decode(so.OfflineRecognizer rec, Float32List samples) {
   }
 }
 
-/// 去掉识别结果里多余的空白和模型特殊标记。
+/// 去掉识别结果里多余的空白和模型特殊标记；SenseVoice 的英文结果是全大写或全小写，改成正常大小写。
 String cleanAsrText(String t) {
   var s = t.replaceAll(RegExp(r'<\|[^|]*\|>'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
-  // SenseVoice 英文结果是全小写，句首字母大写一下
-  if (s.isNotEmpty && RegExp(r'^[a-z]').hasMatch(s) && !RegExp(r'[A-Z]').hasMatch(s)) {
-    s = s[0].toUpperCase() + s.substring(1);
-    s = s.replaceAll(RegExp(r'\bi\b'), 'I');
+  final hasLower = RegExp('[a-z]').hasMatch(s), hasUpper = RegExp('[A-Z]').hasMatch(s);
+  if (hasUpper && !hasLower && RegExp('[A-Z]{2}').hasMatch(s)) {
+    s = s.toLowerCase();
+  } else if (hasUpper || !hasLower) {
+    return s;
   }
-  return s;
+  // 句首字母大写，单独的 i 改成 I
+  s = s.replaceAllMapped(RegExp(r'(^|[.!?。！？]\s*)([a-z])'), (m) => '${m[1]}${m[2]!.toUpperCase()}');
+  return s.replaceAllMapped(RegExp(r"(^|[^A-Za-z'])i(?=$|[^A-Za-z])"), (m) => '${m[1]}I');
 }

@@ -6,9 +6,12 @@ import 'dart:ui' as ui;
 
 import 'package:path/path.dart' as p;
 
+import '../audio/wav.dart';
 import '../core/live_state.dart';
 import '../core/session_store.dart';
+import '../core/util.dart';
 import '../lan/lan_client.dart';
+import '../models/catalog.dart';
 import '../ui/panel_painter.dart';
 import '../ui/panels.dart';
 import '../win/overlay_manager.dart';
@@ -119,6 +122,123 @@ Future<void> runAutotest(AppServices app, String outDir) async {
   // 万一主窗口没关掉
   await Future<void>.delayed(const Duration(seconds: 5));
   exit(report['ok'] == true ? 0 : 1);
+}
+
+/// 本地模型实测（CI 在 Windows 上跑）：用应用自己的下载器下载模型，把 WAV 当作对方的声音，
+/// 跑完整的识别 → 实时翻译 → 整句翻译，检查识别出的关键词和译文语种，写报告后退出。
+///
+/// cases.json：`[{"asr": "parakeet-v2", "mt": "hy-mt3-1.8b-q4", "source": "en", "target": "zh",
+///               "wav": "C:/x/en.wav", "expect": ["research", "permafrost"]}]`
+Future<void> runModelTest(AppServices app, String outDir, String casesPath) async {
+  final out = Directory(outDir)..createSync(recursive: true);
+  final logFile = File(p.join(out.path, 'modeltest.log'));
+  void log(String s) {
+    final line = '[${DateTime.now().toIso8601String()}] $s';
+    logFile.writeAsStringSync('$line\n', mode: FileMode.append);
+    stdout.writeln(line);
+  }
+
+  final report = <String, dynamic>{'cases': <Map<String, dynamic>>[]};
+  final sub = app.ctl.logStream.listen((l) => log('status: $l'));
+  var allOk = true;
+  try {
+    final cases = (jsonDecode(File(casesPath).readAsStringSync()) as List).cast<Map<String, dynamic>>();
+    app.settings
+      ..set('asr.backend', 'local')
+      ..set('translation.live_engine', 'local')
+      ..set('translation.final_engine', 'local')
+      ..set('general.auto_review', false)
+      ..set('features.auto_answer', false)
+      ..set('features.assistant_auto', false)
+      ..set('audio.record', false);
+    await app.applySettings();
+    for (final c in cases) {
+      final r = <String, dynamic>{...c};
+      (report['cases'] as List).add(r);
+      final ok = await _runModelCase(app, c, r, log);
+      r['ok'] = ok;
+      allOk = allOk && ok;
+      log('case ${c['asr']} ${c['source']}→${c['target']}: ${ok ? 'OK' : 'FAILED'}');
+    }
+  } catch (e, st) {
+    report['error'] = '$e\n$st';
+    allOk = false;
+    log('error: $e\n$st');
+  }
+  report['ok'] = allOk;
+  await sub.cancel();
+  File(p.join(out.path, 'model_report.json')).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));
+  log('model test done: ok=$allOk');
+  await app.quit();
+  await Future<void>.delayed(const Duration(seconds: 5));
+  exit(allOk ? 0 : 1);
+}
+
+Future<bool> _runModelCase(AppServices app, Map<String, dynamic> c, Map<String, dynamic> r, void Function(String) log) async {
+  final asr = modelById(asStr(c['asr']));
+  final mt = modelById(asStr(c['mt'], 'hy-mt3-1.8b-q4'));
+  if (asr == null || mt == null) {
+    r['error'] = '模型编号不对';
+    return false;
+  }
+  // 1. 用应用自己的下载器下载（测试下载、续传和文件布局）
+  for (final m in [asr, mt]) {
+    if (app.models.installed(m)) continue;
+    final sw = Stopwatch()..start();
+    log('downloading ${m.id} (${m.sizeText})');
+    await app.models.download(m);
+    final job = app.models.jobs[m.id];
+    if (job == null || job.error.isNotEmpty || !app.models.installed(m)) {
+      r['error'] = '下载 ${m.id} 失败：${job?.error ?? '已取消'}';
+      return false;
+    }
+    r['download_${m.id}_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+    log('downloaded ${m.id} in ${r['download_${m.id}_s']} s');
+  }
+  // 2. 设置并开始会话（声音来自 WAV）
+  final wav = asStr(c['wav']);
+  final secs = readWav(wav).length / sampleRate;
+  app.settings
+    ..set('asr.local.model', asr.id)
+    ..set('translation.local_model', mt.id)
+    ..set('general.source_lang', asStr(c['source'], 'en'))
+    ..set('general.target_lang', asStr(c['target'], 'zh'));
+  app.ctl.testWavs = {Speaker.other: wav};
+  final sw = Stopwatch()..start();
+  final started = await app.ctl.start();
+  r['start_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+  r['asr_device'] = app.ctl.engine?.device ?? '';
+  r['mt_device'] = app.ctl.mt?.device ?? '';
+  if (!started) {
+    r['error'] = '会话没有开始';
+    return false;
+  }
+  log('started in ${r['start_s']} s, audio ${secs.toStringAsFixed(1)} s, asr ${r['asr_device']}, mt ${r['mt_device']}');
+  // 3. 等声音放完，再等最后一句识别、翻译完（最多 120 秒）
+  await Future<void>.delayed(Duration(milliseconds: (secs * 1000).round() + 2500));
+  final deadline = DateTime.now().add(const Duration(seconds: 120));
+  bool pending() => app.state.entries.any((e) => e.speaker == Speaker.other && (!e.isFinal || !e.transDone));
+  while (DateTime.now().isBefore(deadline) && (pending() || app.state.entries.isEmpty)) {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  r['finish_after_audio_s'] = ((sw.elapsedMilliseconds / 1000) - secs - double.parse(r['start_s'] as String)).toStringAsFixed(1);
+  final entries = [for (final e in app.state.entries) if (e.speaker == Speaker.other && e.isFinal) e];
+  r['entries'] = [for (final e in entries) {'text': e.text, 'trans': e.trans, 'live': e.transLive}];
+  await app.ctl.stop();
+  await Future<void>.delayed(const Duration(seconds: 1));
+  final text = entries.map((e) => e.text).join(' ');
+  final trans = entries.map((e) => e.trans).join(' ');
+  log('recognized: $text');
+  log('translated: $trans');
+  final expect = [for (final w in (c['expect'] as List? ?? const [])) asStr(w).toLowerCase()];
+  final missing = [for (final w in expect) if (!text.toLowerCase().contains(w)) w];
+  r['missing_words'] = missing;
+  final target = asStr(c['target'], 'zh');
+  final cjk = RegExp(r'[\u4e00-\u9fff]');
+  final transOk = trans.trim().isNotEmpty && (['zh', 'ja', 'yue'].contains(target) ? cjk.hasMatch(trans) : RegExp('[A-Za-z]').hasMatch(trans));
+  r['translation_ok'] = transOk;
+  // 关键词允许错一个（识别模型偶尔会把专有名词写错）
+  return entries.isNotEmpty && missing.length <= (expect.length > 3 ? 1 : 0) && transOk;
 }
 
 Future<void> _savePng(ui.Image img, String path) async {
