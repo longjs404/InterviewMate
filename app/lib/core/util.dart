@@ -144,3 +144,13 @@ String stamp(DateTime t) =>
     '${t.year}${twoDigits(t.month)}${twoDigits(t.day)}_${twoDigits(t.hour)}${twoDigits(t.minute)}${twoDigits(t.second)}';
 
 String clockText(DateTime t) => '${twoDigits(t.hour)}:${twoDigits(t.minute)}:${twoDigits(t.second)}';
+
+/// 异常的说明文字：去掉 Dart 自动加的 “Exception: ” 前缀（可能套了好几层）。
+String errText(Object e) {
+  var s = '$e';
+  while (true) {
+    final t = s.replaceFirst(RegExp(r'^(Exception|_Exception|HttpException|FileSystemException|StateError|Bad state):\s*'), '');
+    if (t == s) return s.trim();
+    s = t;
+  }
+}

@@ -85,6 +85,14 @@ Future<(List<Entry>, Controller)> _session({required String asr, required String
 String _joined(List<Entry> xs) => xs.map((e) => e.text).join(' ');
 
 void main() {
+  test('下载好的真实模型文件通过完整性检查（长度、文件头、词表格式）', () {
+    for (final id in ['sensevoice', 'parakeet-v2', 'hy-mt3-1.8b-q4']) {
+      final m = modelById(id)!;
+      final probs = ModelStore(_models!).problems(m);
+      expect(probs, isEmpty, reason: '$id: $probs');
+    }
+  }, skip: _models == null ? '没有设置 IM_MODELS_DIR' : null);
+
   test('SenseVoice 识别普通话', () async {
     final (out, ctl) = await _session(asr: 'sensevoice', source: 'zh', target: 'en', wav: 'zh.wav');
     expect(_joined(out), contains('开放时间'));

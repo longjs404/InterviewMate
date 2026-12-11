@@ -754,6 +754,26 @@ IM_API void im_overlay_set_locked(int32_t id, int32_t locked) {
   });
 }
 
+// 测试用：浮窗中心点能不能被鼠标点到。返回位：1 = 带 WS_EX_TRANSPARENT（鼠标穿透），
+// 2 = 屏幕中心点最上层的窗口就是这个浮窗，4 = 浮窗自己的命中测试不是 HTTRANSPARENT，8 = 窗口可见。
+IM_API int32_t im_overlay_hittest(int32_t id) {
+  int32_t v = -1;
+  run_on_ui([&] {
+    Overlay* o = find_overlay(id);
+    if (!o) return;
+    v = 0;
+    if (GetWindowLongPtrW(o->hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) v |= 1;
+    RECT r;
+    GetWindowRect(o->hwnd, &r);
+    POINT pt{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    if (WindowFromPoint(pt) == o->hwnd) v |= 2;
+    LRESULT ht = SendMessageW(o->hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
+    if (ht != HTTRANSPARENT) v |= 4;
+    if (IsWindowVisible(o->hwnd)) v |= 8;
+  });
+  return v;
+}
+
 IM_API int32_t im_overlay_set_exclude(int32_t id, int32_t exclude) {
   int32_t ok = 0;
   run_on_ui([&] {
@@ -905,6 +925,11 @@ IM_API void im_tray_hide(void) {
 IM_API void im_input_show(const wchar_t* title, const wchar_t* text) {
   std::wstring a = title ? title : L"", b = text ? text : L"";
   run_on_ui([&] { input_show(a, b); });
+}
+
+// 关掉中译英输入框（一键隐藏界面时）。
+IM_API void im_input_hide(void) {
+  run_on_ui([] { input_close(false); });
 }
 
 IM_API void im_input_set_exclude(int32_t exclude) {

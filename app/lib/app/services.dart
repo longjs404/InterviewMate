@@ -20,6 +20,7 @@ import '../lan/lan_server.dart';
 import '../llm/llm.dart';
 import '../win/desktop_shell.dart';
 import '../win/native.dart';
+import '../win/native_log.dart';
 import '../win/overlay_manager.dart';
 import 'model_jobs.dart';
 import 'platform_impl.dart';
@@ -107,6 +108,8 @@ class AppServices {
     if (modelsDir.isNotEmpty) {
       paths = AppPaths(root, modelsOverride: modelsDir)..ensure();
     }
+    // 识别库等原生组件的出错原因记到 logs/native.log（要在加载它们之前）
+    NativeLog.start(paths.logs, force: Platform.environment['IM_NATIVE_LOG'] == '1');
     final s = AppServices._(desktop, paths, settings, opts);
     await s._firstRun();
     s.models = ModelJobs(settings, () => s.paths.models);

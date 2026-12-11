@@ -12,6 +12,7 @@ import '../ui/common.dart';
 import '../ui/panel_view.dart';
 import '../ui/panels.dart';
 import 'import_config.dart';
+import 'volume_keys.dart';
 
 /// 手机看翻译：左右滑动切换 翻译 / AI 回答 / 表达助手 / 对话记录，横屏全屏。
 /// remote = true：显示电脑推来的内容；false：手机独立同传。
@@ -56,6 +57,13 @@ class _ViewerPageState extends State<ViewerPage> {
     if (widget.remote && lan != null) {
       _subs.add(lan!.changes.stream.listen((_) => mounted ? setState(() {}) : null));
       _subs.add(lan!.toasts.stream.listen((t) => mounted ? toast(context, t) : null));
+      if (s.flag('mobile.volume_keys', true)) {
+        VolumeKeys.enable((k) {
+          if (!canControl) return;
+          lan?.command(k == 'down' ? 'hide_ui' : 'ai_answer_now');
+          if (mounted) toast(context, k == 'down' ? (st.pcHidden ? '恢复电脑界面' : '隐藏电脑界面') : 'AI 立即回答');
+        });
+      }
     }
     _autoHide();
   }
@@ -79,6 +87,7 @@ class _ViewerPageState extends State<ViewerPage> {
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     WakelockPlus.disable().catchError((Object _) {});
     if (widget.remote) {
+      VolumeKeys.disable();
       app.lanClient?.close();
     } else if (app.ctl.running) {
       // 离开同传页面时结束会话并保存记录
@@ -253,7 +262,10 @@ class _ViewerPageState extends State<ViewerPage> {
       final c = lan;
       if (c == null) return ('未连接', const Color(0xFFEF4444));
       return switch (c.phase) {
-        'connected' => ('${c.pcName.isEmpty ? '电脑' : c.pcName}${st.running ? ' · 识别中' : ' · 等待开始'}', const Color(0xFF22C55E)),
+        'connected' => (
+          '${c.pcName.isEmpty ? '电脑' : c.pcName}${st.running ? ' · 识别中' : ' · 等待开始'}${st.pcHidden ? ' · 电脑界面已隐藏' : ''}',
+          const Color(0xFF22C55E),
+        ),
         'connecting' || 'waiting' => (c.message, const Color(0xFFFBBF24)),
         _ => (c.message.isEmpty ? '已断开' : c.message, const Color(0xFFEF4444)),
       };
@@ -287,6 +299,12 @@ class _ViewerPageState extends State<ViewerPage> {
                 child: Text(mobilePageNames[_pages[i]] ?? _pages[i]),
               ),
           const Spacer(),
+          if (widget.remote && canControl)
+            IconButton(
+              tooltip: st.pcHidden ? '恢复电脑界面' : '一键隐藏电脑界面（手机照常显示）',
+              onPressed: () => _cmd('hide_ui'),
+              icon: Icon(st.pcHidden ? Icons.visibility : Icons.visibility_off_outlined, color: st.pcHidden ? const Color(0xFFFBBF24) : Colors.white),
+            ),
           IconButton(tooltip: '缩小字体', onPressed: () => _font(-0.1), icon: const Icon(Icons.text_decrease, color: Colors.white)),
           IconButton(tooltip: '放大字体', onPressed: () => _font(0.1), icon: const Icon(Icons.text_increase, color: Colors.white)),
           IconButton(tooltip: '横屏/竖屏', onPressed: _rotate, icon: const Icon(Icons.screen_rotation, color: Colors.white)),

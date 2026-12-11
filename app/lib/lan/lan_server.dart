@@ -16,6 +16,7 @@ const discoveryProbe = 'INTERVIEWMATE_DISCOVER_V1';
 /// 手机能遥控的动作（设置里允许遥控时）。
 const remoteActions = {
   'ai_answer_now', 'toggle_auto_answer', 'history_prev', 'history_next', 'assistant_help_now', 'quick_phrases', 'toggle_running', 'mock_next',
+  'hide_ui', 'save_expression',
 };
 
 /// 本机的局域网 IPv4 地址，常用网卡（WLAN、以太网、192.168.*）排前面，虚拟网卡排后面。

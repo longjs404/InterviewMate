@@ -195,12 +195,18 @@ jobs:
           Get-Content "$out\report.json" -ErrorAction SilentlyContinue
           if (-not $done) { Stop-Process -Id $p.Id -Force; Write-Error "自动测试超时"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "自动测试失败（退出码 $($p.ExitCode)）"; exit 1 }
-      - name: 本地模型实测（应用自己下载 Parakeet、SenseVoice、Hy-MT3，用测试音频跑识别和翻译）
+      - name: 本地模型实测（应用自己下载 Parakeet、SenseVoice、Hy-MT3，中文路径；坏模型自动修复；底层报错显示）
         shell: pwsh
+        env:
+          # 把识别库的 stderr 接到 logs/native.log（双击打开时自动接，这里有控制台所以强制）
+          IM_NATIVE_LOG: '1'
         run: |
           $rel = "app\build\windows\x64\runner\Release"
-          $out = "$PWD\ci_out\modeltest"; $data = "$PWD\ci_data\modeltest"; $wavs = "$PWD\ci_data\wavs"
+          # 数据文件夹带中文和空格（很多人的用户名是中文），检验模型路径没有编码问题
+          $zh = -join [char[]](0x9762, 0x8BD5, 0x0020, 0x6570, 0x636E)
+          $out = "$PWD\ci_out\modeltest"; $data = "$PWD\ci_data\$zh"; $wavs = "$PWD\ci_data\wavs"
           New-Item -ItemType Directory -Force -Path $out, $data, $wavs | Out-Null
+          Write-Host "data folder: $data"
           # CI 在国外：直接从 Hugging Face 下载，不走国内镜像
           '{"models": {"mirror": "https://huggingface.co"}, "lan": {"enabled": false}}' | Set-Content -Encoding utf8NoBOM "$data\settings.json"
           $sv = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main/test_wavs"
@@ -209,15 +215,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Error "测试音频下载失败"; exit 1 }
           $cases = @(
             @{ asr = "parakeet-v2"; mt = "hy-mt3-1.8b-q4"; source = "en"; target = "zh"; wav = "$wavs\en.wav"; expect = @("tribal", "boy", "gold") },
-            @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; expect = @("开放时间") }
+            @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; expect = @("开放时间") },
+            # 模型文件没下完整（截成 1 MB）：应用自己发现、删掉重下，照常识别
+            @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; expect = @("开放时间"); corrupt = "model.int8.onnx"; expect_repair = $true },
+            # 跳过文件检查（相当于以前的版本）：加载失败时要显示底层原因，而不是只有 Failed to create offline recognizer
+            @{ asr = "sensevoice"; mt = "hy-mt3-1.8b-q4"; source = "zh"; target = "en"; wav = "$wavs\zh.wav"; corrupt = "model.int8.onnx"; skip_check = $true; expect_fail = $true }
           )
           ConvertTo-Json -InputObject $cases -Depth 4 | Set-Content -Encoding utf8NoBOM "$out\cases.json"
           Get-Content "$out\cases.json"
-          $p = Start-Process -FilePath "$rel\InterviewMate.exe" -ArgumentList "--model-test=$out", "--model-cases=$out\cases.json", "--data=$data" -PassThru
+          # 路径带空格，要加引号
+          $p = Start-Process -FilePath "$rel\InterviewMate.exe" -ArgumentList "--model-test=$out", "--model-cases=$out\cases.json", "--data=`"$data`"" -PassThru
           $null = $p.Handle
           $done = $p.WaitForExit(1800000)
           Get-Content "$out\modeltest.log" -ErrorAction SilentlyContinue
           Get-Content "$out\model_report.json" -ErrorAction SilentlyContinue
+          Write-Host "---- native.log"
+          Get-Content -Encoding utf8 "$data\logs\native.log" -ErrorAction SilentlyContinue | Select-Object -Last 40
+          Copy-Item "$data\logs\*.log" $out -ErrorAction SilentlyContinue
           if (-not $done) { Stop-Process -Id $p.Id -Force; Write-Error "模型实测超时"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "模型实测失败（退出码 $($p.ExitCode)）"; exit 1 }
       - name: 安装包和便携版

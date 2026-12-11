@@ -14,6 +14,7 @@ import '../llm/llm.dart';
 import '../models/catalog.dart';
 import '../models/downloader.dart';
 import '../mt/local_mt.dart';
+import '../win/native_log.dart';
 import 'glossary.dart';
 import 'knowledge.dart';
 import 'live_state.dart';
@@ -492,7 +493,7 @@ class Controller implements AsrSink {
       mtQueue = MtQueue(tr.translate, _onMtResult, onError: (e) => status('本地翻译出错：$e'));
       status('本地翻译模型已就绪（${spec.label}，${tr.device}）');
     } catch (e) {
-      status('本地翻译模型不可用：$e。将只使用大模型翻译。');
+      status('本地翻译模型不可用：${errText(e)}。将只使用大模型翻译。');
     } finally {
       _mtLoading = false;
     }
@@ -786,22 +787,93 @@ class Controller implements AsrSink {
             vadThreshold: settings.number('vad.silero_threshold', 0.5),
             language: src,
             libPath: Platform.environment['SHERPA_ONNX_LIB'],
+            nativeLog: NativeLog.path,
           ),
           label: '本地 ${spec.label.split('（').first}',
         );
     }
   }
 
-  /// 本地识别模型没下载时先下载。
+  ModelSpec? get _asrSpec => modelById(settings.str('asr.local.model', phone ? 'sensevoice' : 'parakeet-v2'));
+
+  /// 本地识别模型没下载、或文件不完整（没下完、下到了错误网页）时，删掉坏文件重新下载。
   Future<void> _ensureAsrModel() async {
     if (settings.str('asr.backend', 'local') != 'local') return;
-    final spec = modelById(settings.str('asr.local.model', phone ? 'sensevoice' : 'parakeet-v2'));
+    final spec = _asrSpec;
     if (spec == null) return;
     final store = ModelStore(paths.models);
-    if (store.installed(spec)) return;
+    final bad = store.problems(spec);
+    if (bad.isEmpty) return;
+    if (store.anyFile(spec) && bad.any((x) => !x.startsWith('缺少'))) {
+      status('识别模型文件有问题（${bad.join('；')}），自动重新下载…');
+    }
     status('正在下载识别模型 ${spec.label}（${spec.sizeText}）…');
     await ModelDownloader(store, mirrors: ModelDownloader.mirrorList(settings.str('models.mirror')))
         .download(spec, (p) => _progress('下载识别模型', p));
+    final after = store.problems(spec);
+    if (after.isNotEmpty) throw Exception('识别模型下载后检查不通过：${after.join('；')}');
+  }
+
+  /// 加载识别模型；失败时检查模型文件，有坏的就删掉重下再试一次，还不行就给出具体原因和办法。
+  Future<AsrEngine> _prepareEngine(bool demo) async {
+    final e = _createEngine(demo);
+    try {
+      await e.prepare(status);
+      return e;
+    } on AsrLoadError catch (err) {
+      await e.dispose();
+      final spec = _asrSpec;
+      logError('识别模型加载失败', [err.message, if (err.native.isNotEmpty) '底层原因：${err.native}', ...err.files]);
+      if (demo || spec == null || err.stage == 'library') throw Exception(_asrLoadHelp(err, spec));
+      final store = ModelStore(paths.models);
+      final bad = store.problems(spec);
+      if (bad.isEmpty) throw Exception(_asrLoadHelp(err, spec));
+      status('识别模型文件有问题（${bad.join('；')}），自动删除并重新下载…');
+      store.removeBad(spec);
+      await _ensureAsrModel();
+      final e2 = _createEngine(demo);
+      try {
+        await e2.prepare(status);
+        status('识别模型已重新下载并加载成功');
+        return e2;
+      } on AsrLoadError catch (err2) {
+        await e2.dispose();
+        throw Exception(_asrLoadHelp(err2, spec));
+      }
+    }
+  }
+
+  String _asrLoadHelp(AsrLoadError err, ModelSpec? spec) {
+    final name = spec?.label.split('（').first ?? '本地识别';
+    final why = err.native.isNotEmpty ? '底层原因：${err.native}。' : '';
+    if (err.stage == 'library') {
+      return '本地识别运行库加载失败：${err.message}。$why请重新安装 InterviewMate（安装包或完整解压便携版），或在 设置 → 语音识别 改用云端识别。';
+    }
+    final low = err.native.toLowerCase();
+    String hint;
+    if (low.contains('does not exist') || low.contains('not exist')) {
+      hint = '程序读不到模型文件（文件被安全软件拦截、或者模型文件夹路径有问题）。可以在 设置 → 模型 把模型文件夹改到英文路径（例如 D:\\IMModels）再试';
+    } else if (low.contains('bad_alloc') || low.contains('memory') || low.contains('allocate')) {
+      hint = '内存不够，请关掉其他占内存的程序，或在 设置 → 语音识别 换成更小的 SenseVoice';
+    } else {
+      hint = '模型文件检查是完整的。可以在“模型”页删除 $name 后重新下载，或在 设置 → 语音识别 换成 SenseVoice（体积小、中英都能识别），也可以改用云端识别';
+    }
+    return '$name 加载失败。$why$hint。详细情况已写入 logs/interviewmate.log';
+  }
+
+  /// 把多行诊断写进运行记录（不显示在状态栏）。
+  void logError(String title, List<String> lines) {
+    final line = '[${clockText(DateTime.now())}] $title：${lines.join(' | ')}';
+    logLines.add(line);
+    if (!_logCtl.isClosed) _logCtl.add(line);
+  }
+
+  /// 卸载识别模型（下次开始时重新加载）。
+  Future<void> unloadEngine() async {
+    if (running || starting) return;
+    await engine?.dispose();
+    engine = null;
+    _engineKey = '';
   }
 
   Future<void> reloadGlossary() async {
@@ -821,9 +893,7 @@ class Controller implements AsrSink {
         await engine?.dispose();
         engine = null;
         if (!demo) await _ensureAsrModel();
-        final e = _createEngine(demo);
-        await e.prepare(status);
-        engine = e;
+        engine = await _prepareEngine(demo);
         _engineKey = demo ? '' : key;
       }
       // 本地翻译模型：已下载就先加载（加载较快）；没下载就在后台下载，不耽误开始
@@ -838,7 +908,7 @@ class Controller implements AsrSink {
       engine = null;
       starting = false;
       state.starting = false;
-      status('启动失败：$e');
+      status('启动失败：${errText(e)}');
       return false;
     }
     _startCapture(mock: mock, demo: demo);

@@ -285,6 +285,13 @@ class _SettingsPageState extends State<SettingsPage> {
       NumberSetting(d, 'mobile.font_scale', '字体缩放', min: 0.5, max: 3, decimals: 1),
       const GroupTitle('其他'),
       SwitchField(d, 'mobile.keep_awake', '看翻译时屏幕常亮', def: true),
+      SwitchField(
+        d,
+        'mobile.volume_keys',
+        '音量键遥控电脑',
+        def: true,
+        help: '连着电脑看翻译时：音量下键 = 一键隐藏 / 恢复电脑上的全部界面（手机照常显示翻译），音量上键 = AI 立即回答。面对面翻译时：音量下键 = 我说，音量上键 = 对方说。',
+      ),
       SwitchField(d, 'mobile.tts', '手机同传时朗读译文（戴耳机听）'),
       NumberSetting(d, 'mobile.tts_rate', '朗读语速', min: 0.1, max: 1, decimals: 2),
     ]);
@@ -448,6 +455,12 @@ class _SettingsPageState extends State<SettingsPage> {
       NumberSetting(d, 'display.opacity', '背景不透明度', min: 0.1, max: 1, decimals: 2),
       NumberSetting(d, 'display.history_max_entries', '记录框最多显示', min: 10, max: 500, suffix: '条'),
       SwitchField(d, 'display.show_hotkey_hints', '浮窗标题下显示快捷键', def: true),
+      SwitchField(
+        d,
+        'display.lock_on_start',
+        '开始会话时自动锁定浮窗（鼠标穿透）',
+        help: '默认不锁定：浮窗可以直接拖动和拉边缘缩放。打开后开始会话时自动锁定、结束后自动解锁；随时可按 Ctrl+Alt+L 手动锁定或解锁。',
+      ),
       if (app.overlays != null)
         Align(
           alignment: Alignment.centerLeft,

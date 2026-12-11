@@ -40,3 +40,17 @@ abstract class AsrEngine {
 
   Future<void> dispose();
 }
+
+/// 本地识别模型加载失败。stage：library 运行库 | recognizer 识别模型 | decode 试识别；
+/// native 是底层库写出的原因（Windows 上从 logs/native.log 取），files 是每个模型文件的情况。
+class AsrLoadError implements Exception {
+  AsrLoadError(this.stage, this.message, {this.native = '', this.files = const []});
+
+  final String stage;
+  final String message;
+  final String native;
+  final List<String> files;
+
+  @override
+  String toString() => native.isEmpty ? message : '$message（$native）';
+}

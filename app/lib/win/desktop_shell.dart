@@ -24,6 +24,16 @@ class DesktopShell {
   StreamSubscription<void>? _flagSub;
   bool _wasRunning = false;
   bool _balloonShown = false;
+
+  /// 浮窗是开始会话时自动锁定的（结束后自动解锁）；手动锁定的不动。
+  bool _autoLocked = false;
+
+  /// 一键隐藏了全部界面（浮窗、主界面、输入框）；托盘、快捷键和手机照常工作。
+  bool uiHidden = false;
+  bool _mainWasVisible = false;
+
+  /// 收藏当前表达（快捷键 / 按钮）。
+  void Function()? onSaveExpression;
   String _trayKey = '';
   Timer? _trayTimer;
   bool started = false;
@@ -115,7 +125,12 @@ class DesktopShell {
       case 'font_smaller':
         overlays.changeFont(-1);
       case 'toggle_lock':
+        _autoLocked = false;
         overlays.toggleLock();
+      case 'hide_ui':
+        toggleHideUi();
+      case 'save_expression':
+        onSaveExpression?.call();
       case 'toggle_running':
         ctl.toggleRunning();
       case 'mock_toggle':
@@ -125,12 +140,43 @@ class DesktopShell {
     }
   }
 
+  // ---------------------------------------------------------------- 一键隐藏
+  void toggleHideUi() => setUiHidden(!uiHidden);
+
+  /// 隐藏：浮窗、主界面、中译英输入框全部收起，识别、翻译和手机推送照常进行；再按一次（或点托盘图标）恢复。
+  void setUiHidden(bool v) {
+    if (v == uiHidden) return;
+    uiHidden = v;
+    if (v) {
+      _mainWasVisible = native.mainVisible;
+      native.inputHide();
+      overlays.setHiddenByUser(true);
+      if (_mainWasVisible) native.mainShow(0);
+      ctl.status('界面已全部隐藏，识别、翻译和手机推送照常进行。按 ${settings.str('hotkeys.hide_ui', 'Ctrl+Alt+X')} 或点托盘图标恢复');
+    } else {
+      overlays.setHiddenByUser(false);
+      if (_mainWasVisible) onShowWindow();
+      ctl.status('界面已恢复');
+    }
+    ctl.state.pcHidden = v;
+    ctl.state.metaChanged();
+    _trayKey = '';
+    updateTray();
+  }
+
   // ---------------------------------------------------------------- 托盘
-  static const _mShow = 1, _mRun = 2, _mMock = 3, _mLock = 4, _mHide = 5, _mReset = 6, _mQuit = 9;
+  static const _mShow = 1, _mRun = 2, _mMock = 3, _mLock = 4, _mHide = 5, _mReset = 6, _mHideUi = 7, _mQuit = 9;
 
   void _onState() {
     final st = ctl.state;
-    if (st.running && !_wasRunning && !overlays.locked) overlays.setLocked(true);
+    if (st.running && !_wasRunning && settings.flag('display.lock_on_start') && !overlays.locked) {
+      overlays.setLocked(true);
+      _autoLocked = true;
+    } else if (!st.running && _wasRunning && _autoLocked) {
+      // 会话结束：自动锁上的浮窗解锁，可以直接拖动
+      _autoLocked = false;
+      if (overlays.locked) overlays.setLocked(false);
+    }
     _wasRunning = st.running;
     // 托盘提示不用每次都改，变化时再改
     _trayTimer ??= Timer(const Duration(milliseconds: 300), () {
@@ -144,14 +190,16 @@ class DesktopShell {
     final st = ctl.state;
     final mock = ctl.mock.active;
     final s = st.starting ? 0 : (mock ? 3 : (st.running ? 1 : 0));
-    final tip = st.starting ? 'InterviewMate · 启动中' : (mock ? 'InterviewMate · 模拟面试' : (st.running ? 'InterviewMate · 识别中' : 'InterviewMate · 未开始'));
-    final key = '$s|$tip|${st.running}|$mock|${overlays.locked}|${overlays.anyShown}';
+    var tip = st.starting ? 'InterviewMate · 启动中' : (mock ? 'InterviewMate · 模拟面试' : (st.running ? 'InterviewMate · 识别中' : 'InterviewMate · 未开始'));
+    if (uiHidden) tip += '（界面已隐藏，单击恢复）';
+    final key = '$s|$tip|${st.running}|$mock|${overlays.locked}|${overlays.anyShown}|$uiHidden';
     if (key == _trayKey) return;
     _trayKey = key;
     native.trayState(s);
     native.trayTip(tip);
     native.trayMenu([
       (_mShow, 0, '打开主界面'),
+      (_mHideUi, uiHidden ? 1 : 0, '一键隐藏全部界面（手机照常接收）'),
       (0, 4, ''),
       (_mRun, st.starting ? 2 : 0, st.running && !mock ? '停止会话' : '开始会话'),
       (_mMock, st.starting ? 2 : 0, mock ? '结束模拟面试' : '开始模拟面试'),
@@ -169,11 +217,18 @@ class DesktopShell {
       case NativeEvent.hotkey:
         if (e.a >= 1 && e.a <= _actions.length) run(_actions[e.a - 1]);
       case NativeEvent.trayClick:
-        onShowWindow();
+        if (uiHidden) {
+          setUiHidden(false);
+        } else {
+          onShowWindow();
+        }
       case NativeEvent.trayMenu:
         switch (e.a) {
           case _mShow:
+            if (uiHidden) setUiHidden(false);
             onShowWindow();
+          case _mHideUi:
+            toggleHideUi();
           case _mRun:
             if (ctl.mock.active) {
               ctl.mock.stop();
@@ -183,6 +238,7 @@ class DesktopShell {
           case _mMock:
             ctl.mock.toggle();
           case _mLock:
+            _autoLocked = false;
             overlays.toggleLock();
           case _mHide:
             overlays.toggleAll();

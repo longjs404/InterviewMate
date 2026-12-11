@@ -69,6 +69,8 @@ class WinNative {
   late final void Function(int, int) _ovLocked;
   late final int Function(int, int) _ovExclude;
   late final int Function(int) _ovAffinity;
+  late final int Function(int) _ovHitTest;
+  late final void Function() _inputHide;
   late final void Function(int) _mainExclude;
   late final int Function() _mainAffinity;
   late final void Function(int) _mainShow;
@@ -109,6 +111,8 @@ class WinNative {
     _ovLocked = l.lookupFunction<Void Function(Int32, Int32), void Function(int, int)>('im_overlay_set_locked');
     _ovExclude = l.lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>('im_overlay_set_exclude');
     _ovAffinity = l.lookupFunction<Int32 Function(Int32), int Function(int)>('im_overlay_get_affinity');
+    _ovHitTest = l.lookupFunction<Int32 Function(Int32), int Function(int)>('im_overlay_hittest');
+    _inputHide = l.lookupFunction<Void Function(), void Function()>('im_input_hide');
     _mainExclude = l.lookupFunction<Void Function(Int32), void Function(int)>('im_main_set_exclude');
     _mainAffinity = l.lookupFunction<Int32 Function(), int Function()>('im_main_get_affinity');
     _mainShow = l.lookupFunction<Void Function(Int32), void Function(int)>('im_main_show');
@@ -214,6 +218,9 @@ class WinNative {
 
   int overlayAffinity(int id) => available ? _ovAffinity(id) : -1;
 
+  /// 测试用：位 1 鼠标穿透，2 中心点最上层是这个浮窗，4 命中测试不是穿透，8 可见。
+  int overlayHitTest(int id) => available ? _ovHitTest(id) : -1;
+
   // ---------------------------------------------------------------- 主窗口
   void mainExclude(bool exclude) {
     if (available) _mainExclude(exclude ? 1 : 0);
@@ -278,6 +285,10 @@ class WinNative {
   }
 
   String inputText() => available ? _readStr(_inputText, cap: 4096) : '';
+
+  void inputHide() {
+    if (available) _inputHide();
+  }
 
   void inputExclude(bool exclude) {
     if (available) _inputExclude(exclude ? 1 : 0);

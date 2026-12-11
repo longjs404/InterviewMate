@@ -43,6 +43,19 @@ Future<void> runAutotest(AppServices app, String outDir) async {
     report['hotkeys'] = app.shell?.hotkeyStatus;
     report['monitors'] = [for (final m in app.native?.monitors() ?? const []) '${m.x},${m.y} ${m.w}x${m.h} dpi ${m.dpi}${m.primary ? ' primary' : ''}'];
 
+    // 刚打开时浮窗可以直接拖动（不是鼠标穿透）
+    final ovT = app.overlays, nT = app.native;
+    var overlayOk = true;
+    int ht(String k) => nT!.overlayHitTest(OverlayManager.ids[k]!);
+    bool interactive(int v) => v >= 0 && (v & 1) == 0 && (v & 4) != 0;
+    bool clickThrough(int v) => v >= 0 && (v & 1) != 0 && (v & 4) == 0;
+    if (ovT != null && nT != null) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      final v = {for (final k in panelKeys) k: ht(k)};
+      report['hittest_open'] = v;
+      overlayOk = v.values.every(interactive);
+    }
+
     app.ctl.demoSpeed = 3;
     final ok = await app.ctl.start(demo: true);
     report['demo_started'] = ok;
@@ -50,6 +63,20 @@ Future<void> runAutotest(AppServices app, String outDir) async {
     await Future<void>.delayed(const Duration(seconds: 14));
     report['entries'] = app.state.entries.length;
     report['answer_status'] = app.state.answerStatus;
+    if (ovT != null && nT != null && app.shell != null) {
+      // 会话中默认也不锁定；手动锁定后鼠标穿透，再解锁恢复
+      final running = ht('translation');
+      app.shell!.run('toggle_lock');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final locked = ht('translation');
+      app.shell!.run('toggle_lock');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final unlocked = ht('translation');
+      report['hittest_running'] = running;
+      report['hittest_locked'] = locked;
+      report['hittest_unlocked'] = unlocked;
+      overlayOk = overlayOk && interactive(running) && clickThrough(locked) && interactive(unlocked);
+    }
 
     // 浮窗：直接画出的样子
     final b = PanelBuilder(app.settings, app.state, glossary: app.ctl.glossary);
@@ -97,7 +124,18 @@ Future<void> runAutotest(AppServices app, String outDir) async {
       }
     }
 
-    // 手机连接自测：本机连自己
+    // 一键隐藏：浮窗和主界面都收起来，手机连接照常收到内容
+    var hideOk = true;
+    if (ovT != null && nT != null && app.shell != null) {
+      app.shell!.setUiHidden(true);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final vis = {for (final k in panelKeys) k: (ht(k) & 8) != 0};
+      report['hidden_overlays_visible'] = vis;
+      report['hidden_main_visible'] = nT.mainVisible;
+      hideOk = !vis.values.any((x) => x) && !nT.mainVisible && app.state.pcHidden;
+    }
+
+    // 手机连接自测：本机连自己（界面隐藏时）
     final lan = app.lan;
     if (lan != null && lan.running) {
       final st = LiveState();
@@ -106,15 +144,26 @@ Future<void> runAutotest(AppServices app, String outDir) async {
       await Future<void>.delayed(const Duration(seconds: 2));
       report['lan_connected'] = okLan;
       report['lan_entries'] = st.entries.length;
+      report['lan_pc_hidden'] = st.pcHidden;
       await c.dispose();
+      hideOk = hideOk && (app.shell == null || (st.entries.isNotEmpty && st.pcHidden));
     }
+    if (app.shell != null) {
+      app.shell!.setUiHidden(false);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final back = ovT == null ? true : (ht('translation') & 8) != 0;
+      report['restored_overlay_visible'] = back;
+      hideOk = hideOk && back;
+    }
+    report['overlay_interactive_ok'] = overlayOk;
+    report['hide_ui_ok'] = hideOk;
 
     await app.ctl.stop();
     await Future<void>.delayed(const Duration(seconds: 1));
     final sessions = SessionStore(app.paths.sessions).list();
     report['sessions'] = sessions.length;
     report['transcript_saved'] = sessions.isNotEmpty && sessions.first.file('transcript.md').existsSync();
-    report['ok'] = ok && defRootOk && (report['entries'] as int) > 0 && (lan == null || report['lan_connected'] == true) && (app.native?.available ?? true);
+    report['ok'] = ok && defRootOk && overlayOk && hideOk && (report['entries'] as int) > 0 && (lan == null || report['lan_connected'] == true) && (app.native?.available ?? true);
   } catch (e, st) {
     report['error'] = '$e\n$st';
     report['ok'] = false;
@@ -209,13 +258,42 @@ Future<bool> _runModelCase(AppServices app, Map<String, dynamic> c, Map<String, 
     ..set('general.source_lang', asStr(c['source'], 'en'))
     ..set('general.target_lang', asStr(c['target'], 'zh'));
   app.ctl.testWavs = {Speaker.other: wav};
+  // 模拟下载坏了的模型文件（截成 1 MB），检验自动修复 / 底层报错显示
+  final corrupt = asStr(c['corrupt']);
+  if (corrupt.isNotEmpty) {
+    await app.ctl.unloadEngine();
+    final f = File(app.models.store.file(asr, corrupt));
+    final raf = f.openSync(mode: FileMode.append);
+    raf.truncateSync(1024 * 1024);
+    raf.closeSync();
+    log('corrupted ${asr.id}/$corrupt → ${f.lengthSync()} bytes');
+  }
+  ModelStore.skipChecks = c['skip_check'] == true;
+  final logStart = app.ctl.logLines.length;
   final sw = Stopwatch()..start();
   final started = await app.ctl.start();
+  ModelStore.skipChecks = false;
   r['start_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
   r['asr_device'] = app.ctl.engine?.device ?? '';
   r['mt_device'] = app.ctl.mt?.device ?? '';
+  final statusLog = app.ctl.logLines.sublist(logStart.clamp(0, app.ctl.logLines.length)).join('\n');
+  r['repaired'] = statusLog.contains('自动删除并重新下载') || statusLog.contains('自动重新下载');
+  if (c['expect_fail'] == true) {
+    // 期望启动失败，并且显示出底层原因（Windows 上从 native.log 取）
+    await app.ctl.unloadEngine();
+    r['status'] = app.state.status;
+    final hasNative = app.state.status.contains('底层原因');
+    r['native_reason'] = hasNative;
+    log('expected failure: started=$started, status=${app.state.status}');
+    return !started && (hasNative || !Platform.isWindows);
+  }
   if (!started) {
-    r['error'] = '会话没有开始';
+    r['error'] = '会话没有开始：${app.state.status}';
+    return false;
+  }
+  if (c['expect_repair'] == true && r['repaired'] != true) {
+    r['error'] = '坏的模型文件没有被自动修复';
+    await app.ctl.stop();
     return false;
   }
   log('started in ${r['start_s']} s, audio ${secs.toStringAsFixed(1)} s, asr ${r['asr_device']}, mt ${r['mt_device']}');

@@ -30,6 +30,9 @@ class OverlayManager {
   final Map<String, bool> shown = {for (final k in panelKeys) k: false};
   List<String>? _hiddenAll;
   List<String>? _shareHidden;
+
+  /// 一键隐藏全部界面时为 true：浮窗都不显示，但各自的显示开关保留，恢复时原样显示。
+  bool hiddenByUser = false;
   final Map<String, String> _sig = {};
   bool _dirty = true;
   bool _rendering = false;
@@ -172,9 +175,21 @@ class OverlayManager {
   // ---------------------------------------------------------------- 显示、锁定、字号
   void _show(String k, bool v) {
     shown[k] = v;
-    native.overlayShow(ids[k]!, v);
+    if (!hiddenByUser) native.overlayShow(ids[k]!, v);
     if (v) _sig.remove(k);
     markDirty();
+  }
+
+  /// 一键隐藏 / 恢复全部浮窗（不改各浮窗自己的显示开关）。
+  void setHiddenByUser(bool v) {
+    if (hiddenByUser == v) return;
+    hiddenByUser = v;
+    for (final k in panelKeys) {
+      native.overlayShow(ids[k]!, !v && shown[k] == true);
+      if (!v) _sig.remove(k);
+    }
+    markDirty();
+    _changed();
   }
 
   void setVisible(String k, bool v) {
@@ -242,7 +257,7 @@ class OverlayManager {
     // 每 2 秒确认“共享时隐藏”仍然生效（某些情况下属性会被重置）
     if (_tick.isEven && settings.flag('general.exclude_from_capture', true)) {
       for (final k in panelKeys) {
-        if (shown[k] == true && native.overlayAffinity(ids[k]!) != 0x11) native.overlayExclude(ids[k]!, true);
+        if (shown[k] == true && !hiddenByUser && native.overlayAffinity(ids[k]!) != 0x11) native.overlayExclude(ids[k]!, true);
       }
     }
     if (_tick.isEven && settings.flag('general.exclude_panel_from_capture', true) && native.mainVisible && native.mainAffinity() != 0x11) {
@@ -316,7 +331,7 @@ class OverlayManager {
   );
 
   Future<void> _render() async {
-    if (!_dirty || _rendering || !started) return;
+    if (!_dirty || _rendering || !started || hiddenByUser) return;
     _rendering = true;
     _dirty = false;
     try {

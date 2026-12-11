@@ -3,8 +3,12 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'dart:io';
+
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
+import '../core/util.dart';
+import '../win/native_log.dart';
 import 'asr.dart';
 
 /// 本地识别（sherpa-onnx）：在单独的 isolate 里跑 Silero VAD 分句 + 离线模型识别。
@@ -23,6 +27,7 @@ class SherpaConfig {
     this.vadThreshold = 0.5,
     this.language = 'auto',
     this.libPath,
+    this.nativeLog,
   });
 
   /// transducer | sensevoice
@@ -42,6 +47,9 @@ class SherpaConfig {
   /// sherpa-onnx 动态库目录（测试时用；应用里留空自动找）。
   final String? libPath;
 
+  /// Windows 上原生组件的 stderr 接到的文件（出错时从里面取原因）。
+  final String? nativeLog;
+
   Map<String, dynamic> toMap() => {
     'type': type,
     'files': files,
@@ -54,6 +62,7 @@ class SherpaConfig {
     'vadth': vadThreshold,
     'lang': language,
     'lib': libPath,
+    'nlog': nativeLog,
   };
 
   String get key => toMap().toString();
@@ -109,7 +118,12 @@ class SherpaEngine extends AsrEngine {
       case 'ready':
         _ready?.complete();
       case 'fatal':
-        final e = Exception('${msg['msg']}');
+        final e = AsrLoadError(
+          '${msg['stage'] ?? 'recognizer'}',
+          '${msg['msg']}',
+          native: '${msg['native'] ?? ''}',
+          files: [for (final f in (msg['files'] as List? ?? const [])) '$f'],
+        );
         if (_ready != null && !_ready!.isCompleted) {
           _ready!.completeError(e);
         } else {
@@ -218,10 +232,14 @@ Future<void> _workerMain(List<dynamic> args) async {
 
   so.OfflineRecognizer? recognizer;
   final channels = <String, _Channel>{};
+  final nlog = cfg['nlog'] as String?;
+  final files = Map<String, String>.from(cfg['files'] as Map);
+  var stage = 'library';
+  final mark = NativeLog.mark(nlog);
   try {
     final lib = cfg['lib'] as String?;
     so.initBindings(lib);
-    final files = Map<String, String>.from(cfg['files'] as Map);
+    stage = 'recognizer';
     final threads = cfg['threads'] as int;
     final so.OfflineModelConfig model;
     if (cfg['type'] == 'sensevoice') {
@@ -246,10 +264,22 @@ Future<void> _workerMain(List<dynamic> args) async {
     }
     recognizer = so.OfflineRecognizer(so.OfflineRecognizerConfig(model: model));
     // 预热，第一次识别不再卡顿
+    stage = 'decode';
     _decode(recognizer, Float32List(16000));
     main.send({'type': 'ready'});
   } catch (e) {
-    main.send({'type': 'fatal', 'msg': '$e'});
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    main.send({
+      'type': 'fatal',
+      'stage': stage,
+      'msg': switch (stage) {
+        'library' => '识别运行库加载失败：${errText(e)}',
+        'decode' => '识别模型试运行失败：${errText(e)}',
+        _ => '识别模型加载失败',
+      },
+      'native': NativeLog.since(nlog, mark),
+      'files': _fileReport({...files, 'vad': cfg['vad'] as String}),
+    });
     port.close();
     return;
   }
@@ -301,8 +331,12 @@ Future<void> _workerMain(List<dynamic> args) async {
         c.vad.free();
       }
       channels.clear();
-      for (final ch in (msg['channels'] as List).cast<String>()) {
-        channels[ch] = _Channel(newVad());
+      try {
+        for (final ch in (msg['channels'] as List).cast<String>()) {
+          channels[ch] = _Channel(newVad());
+        }
+      } catch (e) {
+        main.send({'type': 'error', 'ch': '', 'msg': '说话检测模型（silero_vad.onnx）加载失败：${errText(e)}。请重新安装或在模型页检查。'});
       }
     } else if (cmd == 'audio') {
       final ch = msg['ch'] as String;
@@ -355,6 +389,16 @@ Future<void> _workerMain(List<dynamic> args) async {
     }
   }
 }
+
+/// 每个文件：路径、在不在、多大（出错时给用户和日志看）。
+List<String> _fileReport(Map<String, String> files) => [
+  for (final e in files.entries)
+    () {
+      final f = File(e.value);
+      final ok = f.existsSync();
+      return '${e.key}: ${e.value}（${ok ? '${f.lengthSync()} 字节' : '不存在'}）';
+    }(),
+];
 
 String _decode(so.OfflineRecognizer rec, Float32List samples) {
   if (samples.length < 1600) return '';

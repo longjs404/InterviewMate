@@ -211,6 +211,15 @@ class _DashboardState extends State<Dashboard> {
                 icon: const Icon(Icons.slideshow_outlined),
                 label: const Text('演示'),
               ),
+              if (app.shell != null)
+                Tooltip(
+                  message: '收起浮窗和主界面，手机照常接收翻译；${app.settings.str('hotkeys.hide_ui', 'Ctrl+Alt+X')} 或点托盘图标恢复',
+                  child: OutlinedButton.icon(
+                    onPressed: app.shell!.toggleHideUi,
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    label: const Text('一键隐藏'),
+                  ),
+                ),
               SegmentedButton<String>(
                 segments: const [ButtonSegment(value: 'interview', label: Text('面试')), ButtonSegment(value: 'meeting', label: Text('会议'))],
                 selected: {app.settings.str('general.mode', 'interview')},
@@ -366,17 +375,26 @@ class _DashboardState extends State<Dashboard> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.tonalIcon(
-                onPressed: ov.toggleLock,
+                onPressed: () => app.shell != null ? app.shell!.run('toggle_lock') : ov.toggleLock(),
                 icon: Icon(ov.locked ? Icons.lock_open : Icons.lock_outline, size: 18),
                 label: Text(ov.locked ? '解锁（调整位置）' : '锁定（鼠标穿透）'),
               ),
+              if (app.shell != null)
+                FilledButton.tonalIcon(
+                  onPressed: app.shell!.toggleHideUi,
+                  icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                  label: Text('一键隐藏全部界面（${app.settings.str('hotkeys.hide_ui', 'Ctrl+Alt+X')}）'),
+                ),
               OutlinedButton(onPressed: () => ov.changeFont(-1), child: const Text('字号 −')),
               OutlinedButton(onPressed: () => ov.changeFont(1), child: const Text('字号 +')),
               TextButton.icon(onPressed: ov.resetLayout, icon: const Icon(Icons.restart_alt, size: 18), label: const Text('恢复默认位置')),
             ],
           ),
           const SizedBox(height: 6),
-          const Hint('解锁时直接拖动浮窗移动，拖边缘改大小；开始会话后自动锁定，鼠标可以穿过浮窗操作下面的会议软件。'),
+          Hint(
+            '浮窗默认可以直接拖动、拖边缘改大小；需要鼠标穿过浮窗去点下面的会议软件时再锁定（${app.settings.str('hotkeys.toggle_lock', 'Ctrl+Alt+L')}）。'
+            '一键隐藏会收起浮窗、主界面和输入框，识别、翻译和手机推送照常进行，再按一次快捷键或点托盘图标恢复。',
+          ),
         ],
       ),
     );

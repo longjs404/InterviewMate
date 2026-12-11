@@ -113,6 +113,9 @@ class LiveState extends ChangeNotifier {
   String targetLang = 'zh';
   Set<int> selectedIds = {};
 
+  /// 电脑端界面已一键隐藏（手机据此显示“恢复电脑界面”）。
+  bool pcHidden = false;
+
   /// 状态栏一行字（启动、出错等）。
   String status = '';
 
@@ -184,6 +187,7 @@ class LiveState extends ChangeNotifier {
     'target_lang': targetLang,
     'selected': selectedIds.toList(),
     'status': status,
+    'pc_hidden': pcHidden,
   };
 
   void applyMeta(Map<String, dynamic> m) {
@@ -195,6 +199,7 @@ class LiveState extends ChangeNotifier {
     targetLang = asStr(m['target_lang'], 'zh');
     selectedIds = {for (final v in asList(m['selected'])) asInt(v)};
     status = asStr(m['status']);
+    pcHidden = asBool(m['pc_hidden']);
   }
 
   @override

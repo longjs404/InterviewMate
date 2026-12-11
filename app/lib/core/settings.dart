@@ -25,6 +25,8 @@ const actionNames = <String, String>{
   'quick_phrases': '表达助手 显示应急表达（听不清/请重复）',
   'font_bigger': '浮窗字号 放大',
   'font_smaller': '浮窗字号 缩小',
+  'hide_ui': '一键隐藏/恢复 全部界面（手机照常接收）',
+  'save_expression': '收藏当前表达到 HydroSpeak',
 };
 
 /// 手机端可以左右滑动切换的页面。
@@ -138,6 +140,8 @@ Map<String, dynamic> defaultSettings({bool mobile = false}) => {
     'opacity': 0.62,
     'history_max_entries': 80,
     'show_hotkey_hints': true,
+    // 开始会话时自动锁定浮窗（鼠标穿透）；默认不锁，结束会话后自动解锁
+    'lock_on_start': false,
   },
   'hotkeys': {
     'toggle_translation': 'Ctrl+Alt+T',
@@ -158,6 +162,8 @@ Map<String, dynamic> defaultSettings({bool mobile = false}) => {
     'quick_phrases': 'Ctrl+Alt+P',
     'font_bigger': 'Ctrl+Alt+=',
     'font_smaller': 'Ctrl+Alt+-',
+    'hide_ui': 'Ctrl+Alt+X',
+    'save_expression': 'Ctrl+Alt+K',
   },
   'layout': <String, dynamic>{}, // 浮窗位置：key -> [x, y, w, h]（屏幕像素）
   'visible': {'translation': true, 'history': true, 'answer': true, 'assistant': true},
@@ -182,6 +188,8 @@ Map<String, dynamic> defaultSettings({bool mobile = false}) => {
     'keep_awake': true,
     'tts': false, // 同传时朗读译文
     'tts_rate': 0.5,
+    // 连着电脑时音量下键 = 一键隐藏/恢复电脑界面，音量上键 = AI 立即回答
+    'volume_keys': true,
     'last_host': '',
     'last_token': '',
   },
