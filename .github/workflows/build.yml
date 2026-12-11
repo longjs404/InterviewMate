@@ -121,8 +121,9 @@ jobs:
         run: |
           VERSION=$(grep '^version:' pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
           flutter pub get
-          flutter build apk --release --build-number=${{ github.run_number }} --target-platform android-arm64
-          APK=build/app/outputs/flutter-apk/app-release.apk
+          # 只打 64 位 ARM（现在的手机基本都是）；按 ABI 拆分后，识别和扫码插件自带的 32 位、x86 运行库不会打进来
+          flutter build apk --release --build-number=${{ github.run_number }} --target-platform android-arm64 --split-per-abi
+          APK=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           ls -la "$APK"
           unzip -l "$APK" | grep -E '\.so$'
           # 检查识别（sherpa-onnx、onnxruntime）和翻译（llama.cpp）的运行库都打包进去了
@@ -130,6 +131,7 @@ jobs:
             unzip -l "$APK" | grep -q "$lib" || { echo "::error::APK 里没有 $lib"; exit 1; }
           done
           unzip -l "$APK" | grep -qiE 'lib(llama|ggml)' || { echo "::error::APK 里没有 llama.cpp 运行库"; exit 1; }
+          if unzip -l "$APK" | grep -qE 'lib/(armeabi-v7a|x86|x86_64)/'; then echo "::error::APK 里有多余的 ABI"; exit 1; fi
           mkdir -p ../dist
           cp "$APK" "../dist/InterviewMate-${VERSION}-${{ github.run_number }}.apk"
       - uses: actions/upload-artifact@v4

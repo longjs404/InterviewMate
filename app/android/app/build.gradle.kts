@@ -45,10 +45,6 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
-            // 只打 64 位 ARM（现在的手机基本都是）；识别和扫码插件自带的 32 位、x86 运行库不打包，APK 小一半
-            ndk {
-                abiFilters += listOf("arm64-v8a")
-            }
         }
     }
 
