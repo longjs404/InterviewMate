@@ -135,12 +135,40 @@ void main() {
     final kb = KnowledgeBase(paths.knowledge);
     final notes = kb.files().where((f) => f.path.contains(KnowledgeBase.linkHubSub)).toList();
     expect(notes.length, 1);
-    expect(p.basename(notes.first.path), startsWith('litdesk-compare-3-'));
+    expect(p.basename(notes.first.path), 'litdesk-compare-3~冻土水文模型对比.md');
     expect(await kb.text(), contains('冻土水文模型对比'));
     expect(jsonFiles(inbox.path), isEmpty);
     expect(jsonFiles(p.join(inbox.path, 'done')).length, 2);
     expect(jsonFiles(p.join(inbox.path, 'failed')).length, 2);
     expect(Directory(p.join(inbox.path, 'failed')).listSync().where((f) => f.path.endsWith('.error.txt')).length, 2);
+  });
+
+  test('ResearchNote 同一场会的会前背景再发一次：覆盖原来那份（标题改了也不留旧的）', () async {
+    svc.start();
+    final inbox = Directory(p.join(hubDir, 'inbox', 'interviewmate'))..createSync(recursive: true);
+    Map<String, Object> note(String title, String text, {String id = 'researchnote-meeting-m42'}) => {
+          'format': 'linkhub-item',
+          'version': 1,
+          'id': id,
+          'from': 'researchnote',
+          'to': 'interviewmate',
+          'kind': 'note',
+          'title': title,
+          'text': text,
+          'link': 'researchnote://meeting?id=m42',
+          'extra': {'meeting': 'm42'},
+        };
+    File(p.join(inbox.path, '20261212-100000-researchnote-aaaaaa.json')).writeAsStringSync(jsonEncode(note('会前背景：组会', '要谈的问题：降水订正')));
+    File(p.join(inbox.path, '20261212-100001-researchnote-bbbbbb.json')).writeAsStringSync(jsonEncode(note('会前背景：别的会', '另一场会', id: 'researchnote-meeting-m4')));
+    expect(await svc.poll(), 2);
+    File(p.join(inbox.path, '20261212-110000-researchnote-cccccc.json')).writeAsStringSync(jsonEncode(note('会前背景：组会（改期）', '要谈的问题：降水订正和雪深')));
+    expect(await svc.poll(), 1);
+    final dir = Directory(p.join(paths.knowledge, KnowledgeBase.linkHubSub));
+    final names = dir.listSync().map((f) => p.basename(f.path)).toList()..sort();
+    expect(names, ['researchnote-meeting-m42~会前背景：组会（改期）.md', 'researchnote-meeting-m4~会前背景：别的会.md']);
+    final text = File(p.join(dir.path, names.first)).readAsStringSync();
+    expect(text, contains('雪深'));
+    expect(text, contains('researchnote://meeting?id=m42'));
   });
 
   test('会议结束：逐句记录发到 ResearchNote（带会议 id）、记活动；收藏表达到 HydroSpeak', () async {

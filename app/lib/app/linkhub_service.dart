@@ -168,12 +168,27 @@ class LinkHubService extends ChangeNotifier {
     return added;
   }
 
-  /// 资料写成 Markdown 放进 knowledge/LinkHub/，返回文件路径。同一条再发一次就覆盖。
+  /// 资料放进知识库 knowledge/LinkHub。同一条资料再发来（同一个 id，或 LitDesk 同一个对比）时覆盖原来那份，
+  /// 标题改了也不留旧的；比如 ResearchNote 同一场会的会前背景（id researchnote-meeting-<会议 id>）。
   String importNote(LinkItem it) {
     final dir = Directory(p.join(paths.knowledge, KnowledgeBase.linkHubSub))..createSync(recursive: true);
-    final key = asStr(it.extra['compare_id']).isNotEmpty ? 'compare-${it.extra['compare_id']}' : (it.id.isEmpty ? randomHex(8) : it.id);
-    final slug = it.title.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_');
-    final name = '${it.from}-$key-${slug.length > 40 ? slug.substring(0, 40) : slug}.md'.replaceAll(RegExp(r'_+\.md$'), '.md');
+    String clean(String s) => s.replaceAll(RegExp(r'[\\/:*?"<>|~\s]+'), '_');
+    var key = asStr(it.extra['compare_id']).isNotEmpty ? 'compare-${it.extra['compare_id']}' : (it.id.isEmpty ? randomHex(8) : it.id);
+    if (key.startsWith('${it.from}-')) key = key.substring(it.from.length + 1);
+    final prefix = '${it.from}-${clean(key)}';
+    var slug = clean(it.title);
+    if (slug.length > 40) slug = slug.substring(0, 40);
+    slug = slug.replaceAll(RegExp(r'^_+|_+$'), '');
+    // 文件名：<来源>-<编号>~<标题>.md；编号里没有 ~，按“<来源>-<编号>~”找同一条的旧文件
+    final name = slug.isEmpty ? '$prefix.md' : '$prefix~$slug.md';
+    for (final old in dir.listSync().whereType<File>()) {
+      final b = p.basename(old.path);
+      if (b != name && (b == '$prefix.md' || b.startsWith('$prefix~'))) {
+        try {
+          old.deleteSync();
+        } catch (_) {}
+      }
+    }
     final b = StringBuffer();
     if (it.title.isNotEmpty) b.writeln('# ${it.title}\n');
     b.writeln('来自 ${it.fromName}${it.link.isNotEmpty ? '（${it.link}）' : ''}，${dateTimeText(DateTime.now())} 收到。\n');

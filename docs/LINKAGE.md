@@ -130,6 +130,8 @@ LitDesk 每次同步 EndNote 后重写。
 
 ResearchNote 收到的条目：note、comparison 进收件箱并关联 refs 里的文献；question 进待问，`person` 按姓名或别名对上人物；action 进行动，带截止日和负责人；transcript 放进时间重叠的会议（`meeting` 指定时直接放进去，都没有就新建一场已结束的会议），作为一条记录，可以再让 AI 整理出决定、行动和问题。条目都带来源软件的标签和 `link`，在记录页可以点回去。
 
+ResearchNote 发出的条目：task、decision 的 `link` 是 `researchnote://entry?id=…`；sentence 的 `section` 写出处（会议名和日期、课题），`note` 写说话人；会前背景是发给 InterviewMate 的 note，`id` 固定为 `researchnote-meeting-<会议 id>`（同一场会再发一次覆盖旧的），text 是会议、参会人、课题、要谈的问题（有英文版的带上）和课题里最近的决定，`extra.meeting` 是会议 id，设了不发给 AI 的内容不写进去。会议页的“用 InterviewMate 同传”打开 `interviewmate://start?mode=meeting&title=<会议标题>&meeting=<会议 id>`。
+
 InterviewMate 发出的条目：transcript 在会议模式结束后自动发（设置里可关；面试记录只在记录页手动发），`title` 是记录名，`text` 依次是每句的时间、说话人、原文和译文，有纪要时附在 `---` 后面，`link` 为 `interviewmate://session?id=<记录文件夹名>`；从 `interviewmate://start` 链接开始的会话带上链接里的 `meeting`。sentence 是表达助手的英文表达或记录里的一句，`translation` 是中文，`section` 写“会议表达”或“面试表达”。review_note 是一次会话的复盘或纪要，`date` 为会话那天。
 
 ReviewMe 计划 `reviewme/plan.json`（ReviewMe 在计划、目标或打卡变化时重写）：
@@ -206,7 +208,7 @@ ResearchNote 连接码（`RN1.` + base64url(zlib(JSON))，见 researchnote 仓�
 | 软件 | 写 | 读 | 链接 |
 |---|---|---|---|
 | LitDesk | library、comparisons、activity、发 note/comparison/sentence/review_note/vocab/task/question | researchnote/papers.json、hydrospeak/words.json、reviewme/plan.json、inbox/litdesk（paper） | litdesk://（paper、compare、search、plan、stats、words、settings） |
-| ResearchNote | researchnote/papers.json、activity、发 sentence/task/decision/review_note | litdesk/library.json、litdesk/comparisons.json、reviewme/plan.json、inbox/researchnote（note、comparison、question、action、transcript） | researchnote://（paper、meeting、entry、search；安卓也登记） |
+| ResearchNote | researchnote/papers.json、activity、发 sentence/task/decision/review_note、发 note 给 InterviewMate（会前背景） | litdesk/library.json、litdesk/comparisons.json、reviewme/plan.json、inbox/researchnote（note、comparison、question、action、transcript） | researchnote://（paper、meeting、entry、search；安卓也登记）；会议页打开 interviewmate://start |
 | HydroSpeak | activity、hydrospeak/words.json、发 task（本周背词计划） | inbox/hydrospeak（sentence、vocab；Hub 也读 vocab） | hydrospeak://（paper、sentences、wordbook） |
 | ReviewMe | activity、reviewme/plan.json | 所有 activity、inbox/reviewme | reviewme:// |
 | InterviewMate | activity、发 transcript/sentence/review_note | inbox/interviewmate（vocab、note、comparison） | interviewmate://（session、records、start） |
