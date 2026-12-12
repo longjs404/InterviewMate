@@ -949,12 +949,15 @@ class Controller implements AsrSink {
     state.setHint('…', llm.usesLocal('assistant') ? '$title（${assistantLlm?.label ?? '本地小模型'}）' : title);
     final acc = StringBuffer();
     var last = 0.0;
+    // 要说的那句排在编号后面（小模型偶尔把译文写在前）
+    final cjkSpeech = const {'zh', 'ja', 'ko', 'yue'}.contains(settings.str('general.source_lang', 'en').split('-').first);
+    String text() => tidyNumberedPairs(acc.toString(), sentenceIsCjk: cjkSpeech);
     try {
       await for (final d in llm.stream('assistant', msgs, temperature: 0.5, maxTokens: 400, cancel: cancel)) {
         acc.write(d);
         if (gen == _hintGen && now - last > 0.08) {
           last = now;
-          state.setHint(acc.toString(), title);
+          state.setHint(text(), title);
         }
       }
     } on LlmError catch (e) {
@@ -963,9 +966,10 @@ class Controller implements AsrSink {
     }
     if (gen == _hintGen && !cancel.isCancelled) {
       _hintError = false;
-      state.setHint(acc.toString(), title);
-      lastExpression = (acc.toString(), title);
-      session?.logEvent('hint', {'title': title, 'text': acc.toString()});
+      final t = text();
+      state.setHint(t, title);
+      lastExpression = (t, title);
+      session?.logEvent('hint', {'title': title, 'text': t});
     }
   }
 

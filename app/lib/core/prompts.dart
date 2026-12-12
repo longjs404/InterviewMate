@@ -334,6 +334,40 @@ List<Msg> stallHintMessagesLocal(PromptCtx c, String question, String said, Stri
   ];
 }
 
+final _numbered = RegExp(r'^(\s*\d+[.、)）]\s*)(.*)$');
+final _latinWord = RegExp('[A-Za-z]{3,}');
+
+/// 编号句子后面跟一行译文的格式（卡壳提示、中译英）：小模型偶尔把译文写在前、要说的句子写在后，
+/// 这里对调回来，让要说的那句排在编号后面（浮窗只看得到前几行）。
+/// [sentenceIsCjk]：要说的话是中日韩文（会议语言是中文等）时为 true。
+String tidyNumberedPairs(String text, {bool sentenceIsCjk = false}) {
+  final lines = text.split('\n');
+  bool latin(String s) => _latinWord.hasMatch(s) && !hasCjk(s);
+  bool cjk(String s) => hasCjk(s) && !_latinWord.hasMatch(s);
+  for (var i = 0; i + 1 < lines.length; i++) {
+    final m = _numbered.firstMatch(lines[i]);
+    if (m == null) continue;
+    final next = lines[i + 1].trim();
+    if (next.isEmpty || next.startsWith('【') || _numbered.hasMatch(lines[i + 1])) continue;
+    final head = m.group(2)!.trim();
+    final swap = sentenceIsCjk ? (latin(head) && cjk(next)) : (cjk(head) && latin(next));
+    if (!swap) continue;
+    lines[i] = '${m.group(1)}$next';
+    lines[i + 1] = '   $head';
+    i++;
+  }
+  return lines.join('\n');
+}
+
+/// 第一条编号的内容（没有时为空）。
+String firstNumbered(String text) {
+  for (final l in text.split('\n')) {
+    final m = _numbered.firstMatch(l);
+    if (m != null) return m.group(2)!.trim();
+  }
+  return '';
+}
+
 /// 本地小模型用的中译英（本地翻译模型不可用时）。
 List<Msg> expressMessagesLocal(PromptCtx c, String query) => [
   sys('Translate what the user wants to say into natural spoken ${c.src} for ${c.scene}. '

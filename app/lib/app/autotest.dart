@@ -10,6 +10,7 @@ import '../audio/wav.dart';
 import '../core/linkhub.dart';
 import '../core/live_state.dart';
 import '../core/paths.dart';
+import '../core/prompts.dart';
 import '../core/session_store.dart';
 import '../core/util.dart';
 import '../lan/lan_client.dart';
@@ -407,8 +408,10 @@ Future<bool> _runAssistantCase(AppServices app, Map<String, dynamic> c, Map<Stri
   r['hint_title'] = app.state.hintTitle;
   r['hint'] = app.state.hintText;
   log('hint (${r['hint_s']} s): ${app.state.hintText}');
-  // 至少有一句英文接着说的话（以 1. 开头、带英文单词）
-  final hintOk = RegExp(r'^\s*1\.\s*.*[A-Za-z]{3,}', multiLine: true).hasMatch(app.state.hintText) && app.state.hintTitle != '错误';
+  // 第一条编号就是英文接着说的话（不是术语表里的那条）
+  final first = firstNumbered(app.state.hintText);
+  r['hint_first'] = first;
+  final hintOk = RegExp('[A-Za-z]{3,}').hasMatch(first) && !hasCjk(first) && app.state.hintTitle != '错误';
   // 中译英：本地翻译模型
   sw.reset();
   await app.ctl.express(asStr(c['express'], '这个方法在高海拔地区更稳健'));

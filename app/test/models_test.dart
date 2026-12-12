@@ -166,7 +166,10 @@ void main() {
     );
     // ignore: avoid_print
     print('[qwen3.5-2b] 卡壳提示 ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s：\n$hint');
-    expect(hint, matches(RegExp(r'^\s*1\.\s*.*[A-Za-z]{3,}', multiLine: true)));
+    // 应用里显示前会把编号句子和译文排成“英文在前”；第一条编号要是英文接着说的话
+    final first = firstNumbered(tidyNumberedPairs(hint));
+    expect(first, matches(RegExp('[A-Za-z]{3,}')));
+    expect(first, isNot(matches(RegExp(r'[\u4e00-\u9fff]'))));
     await llm.dispose();
   }, skip: _models == null || !_has('qwen3.5-2b-q4') ? '没有模型 qwen3.5-2b-q4' : null, timeout: const Timeout(Duration(minutes: 5)));
 }
