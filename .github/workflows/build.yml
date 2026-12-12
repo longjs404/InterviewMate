@@ -209,6 +209,10 @@ jobs:
           Get-Content "$out\report.json" -ErrorAction SilentlyContinue
           if (-not $done) { Stop-Process -Id $p.Id -Force; Write-Error "自动测试超时"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "自动测试失败（退出码 $($p.ExitCode)）"; exit 1 }
+          # 再看报告本身（退出码之外多一道保险）
+          # 顶层的 "ok"（两个空格缩进；里面各项的 ok 缩进更深）
+          $raw = Get-Content -Raw "$out\report.json" -ErrorAction SilentlyContinue
+          if ($raw -notmatch '(?m)^  "ok": true,?\r?$') { Write-Error "自动测试没通过（report.json 里 ok 不是 true）"; exit 1 }
       - name: 本地模型实测（应用自己下载 Parakeet、SenseVoice、Hy-MT3，中文路径；坏模型自动修复；底层报错显示）
         shell: pwsh
         env:
@@ -250,6 +254,8 @@ jobs:
           Copy-Item "$data\logs\*.log" $out -ErrorAction SilentlyContinue
           if (-not $done) { Stop-Process -Id $p.Id -Force; Write-Error "模型实测超时"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "模型实测失败（退出码 $($p.ExitCode)）"; exit 1 }
+          $raw = Get-Content -Raw "$out\model_report.json" -ErrorAction SilentlyContinue
+          if ($raw -notmatch '(?m)^  "ok": true,?\r?$') { Write-Error "模型实测没通过（model_report.json 里 ok 不是 true）"; exit 1 }
       - name: 安装包和便携版
         shell: pwsh
         run: |

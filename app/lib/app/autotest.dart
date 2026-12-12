@@ -219,9 +219,8 @@ Future<void> runAutotest(AppServices app, String outDir) async {
   await sub.cancel();
   File(p.join(out.path, 'report.json')).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));
   log('autotest done: ok=${report['ok']}');
-  await app.quit();
-  // 万一主窗口没关掉
-  await Future<void>.delayed(const Duration(seconds: 5));
+  // 不关主窗口、直接带退出码退出：关窗口时程序按正常退出（退出码 0），CI 就看不出测试没通过
+  await app.quit(closeWindow: false);
   exit(report['ok'] == true ? 0 : 1);
 }
 
@@ -270,8 +269,7 @@ Future<void> runModelTest(AppServices app, String outDir, String casesPath) asyn
   await sub.cancel();
   File(p.join(out.path, 'model_report.json')).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));
   log('model test done: ok=$allOk');
-  await app.quit();
-  await Future<void>.delayed(const Duration(seconds: 5));
+  await app.quit(closeWindow: false);
   exit(allOk ? 0 : 1);
 }
 

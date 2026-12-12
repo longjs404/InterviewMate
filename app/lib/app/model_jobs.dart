@@ -31,8 +31,18 @@ class ModelJobs extends ChangeNotifier {
     return j != null && !j.done && j.error.isEmpty;
   }
 
-  Future<void> download(ModelSpec m) async {
-    if (running(m.id)) return;
+  final Map<String, Future<void>> _running = {};
+
+  /// 下载模型；这里已经在下就等同一个（别处在下同一个模型时，下载器会跟着那份等，进度一起显示）。
+  Future<void> download(ModelSpec m) {
+    final cur = _running[m.id];
+    if (cur != null) return cur;
+    final f = _download(m);
+    _running[m.id] = f;
+    return f.whenComplete(() => _running.remove(m.id));
+  }
+
+  Future<void> _download(ModelSpec m) async {
     final d = ModelDownloader(store, mirrors: ModelDownloader.mirrorList(settings.str('models.mirror', 'https://hf-mirror.com')));
     final job = ModelJob(m, d);
     jobs[m.id] = job;

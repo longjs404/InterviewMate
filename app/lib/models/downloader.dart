@@ -27,7 +27,18 @@ class DownloadCancelled implements Exception {
   String toString() => '已取消下载';
 }
 
+/// 一个正在下载的模型：后来的请求跟着等，进度一起显示。
+class _Inflight {
+  final listeners = <void Function(DownloadProgress)>[];
+  final done = Completer<void>();
+  DownloadProgress? last;
+}
+
 /// 下载模型文件：断点续传（.part），镜像失败自动换下一个地址。
+///
+/// 同一个模型同时只下一份：表达助手自动下载、“模型”页点下载、启动时补下载撞在一起时，
+/// 后来的请求等先开始的那份下完（以前第二份会去删第一份正在写的 .part，Windows 上报“文件被占用”，
+/// 手机上两份写进同一个文件，下出来是坏的）。
 class ModelDownloader {
   ModelDownloader(this.store, {List<String>? mirrors}) : mirrors = mirrors ?? const ['https://hf-mirror.com', 'https://huggingface.co'];
 
@@ -35,10 +46,61 @@ class ModelDownloader {
   final List<String> mirrors;
   bool _cancelled = false;
   HttpClient? _client;
+  Completer<void>? _cancelWait;
 
+  static final Map<String, _Inflight> _inflight = {};
+
+  static String _key(ModelStore store, ModelSpec m) {
+    final d = File(store.dir(m)).absolute.path;
+    return Platform.isWindows ? d.toLowerCase() : d;
+  }
+
+  /// 这个模型正在下载（不管是哪里发起的）。
+  static bool busy(ModelStore store, ModelSpec m) => _inflight.containsKey(_key(store, m));
+
+  /// 取消：自己在下就停下；跟着别处等的只是不等了，那边接着下。
   void cancel() {
     _cancelled = true;
     _client?.close(force: true);
+    final w = _cancelWait;
+    if (w != null && !w.isCompleted) w.complete();
+  }
+
+  Future<void> download(ModelSpec m, void Function(DownloadProgress) onProgress) async {
+    _cancelled = false;
+    final key = _key(store, m);
+    final cur = _inflight[key];
+    if (cur != null) {
+      cur.listeners.add(onProgress);
+      final last = cur.last;
+      if (last != null) onProgress(last);
+      final wait = _cancelWait = Completer<void>();
+      try {
+        await Future.any([cur.done.future, wait.future]);
+      } finally {
+        cur.listeners.remove(onProgress);
+        _cancelWait = null;
+      }
+      if (_cancelled) throw DownloadCancelled();
+      return;
+    }
+    final me = _Inflight()..listeners.add(onProgress);
+    me.done.future.ignore();
+    _inflight[key] = me;
+    try {
+      await _download(m, (p) {
+        me.last = p;
+        for (final l in [...me.listeners]) {
+          l(p);
+        }
+      });
+      me.done.complete();
+    } catch (e, st) {
+      me.done.completeError(e, st);
+      rethrow;
+    } finally {
+      _inflight.remove(key);
+    }
   }
 
   static List<String> mirrorList(String preferred) {
@@ -50,8 +112,7 @@ class ModelDownloader {
     return out;
   }
 
-  Future<void> download(ModelSpec m, void Function(DownloadProgress) onProgress) async {
-    _cancelled = false;
+  Future<void> _download(ModelSpec m, void Function(DownloadProgress) onProgress) async {
     await Directory(store.dir(m)).create(recursive: true);
     // 以前下坏了的文件（不完整、错误网页）先删掉
     store.removeBad(m);
