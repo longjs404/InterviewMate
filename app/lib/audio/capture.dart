@@ -18,41 +18,57 @@ abstract class AudioCapture {
 }
 
 /// 按墙上时间补静音：系统声音没人说话时 Windows 不给数据，补上静音后音频位置就等于会话时间。
+///
+/// 只在声音确实停了的时候补：最近 [maxLagSeconds] 秒内来过数据就不补；定时器这一拍本身来晚了
+/// （程序卡了一下，排队的声音马上就到）也不补。以前卡一下就会在一句话中间插进一段静音，
+/// 把句子切成两段，开头几个字就丢了。
 class ClockedFeeder {
-  ClockedFeeder(this.out, {this.maxLagSeconds = 0.25});
+  ClockedFeeder(this.out, {this.maxLagSeconds = 0.25, this.clock});
 
   final void Function(Float32List) out;
   final double maxLagSeconds;
+
+  /// 测试时用假时钟（秒）。
+  final double Function()? clock;
   final _sw = Stopwatch();
   int fed = 0;
   Timer? _timer;
+  double _lastAdd = 0;
+  double _lastTick = 0;
+
+  /// 定时器这一拍和上一拍隔了这么久，说明程序卡过。
+  static const stallSeconds = 0.3;
 
   void start() {
     fed = 0;
+    _lastAdd = 0;
+    _lastTick = 0;
     _sw
       ..reset()
       ..start();
-    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) => _pad());
+    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) => tick());
   }
 
-  double get elapsed => _sw.elapsedMicroseconds / 1e6;
+  double get elapsed => clock?.call() ?? _sw.elapsedMicroseconds / 1e6;
 
   void add(Float32List x) {
-    _pad();
+    _lastAdd = elapsed;
     fed += x.length;
     out(x);
   }
 
-  void _pad() {
-    final expected = (elapsed * sampleRate).floor();
-    final lag = expected - fed;
-    if (lag > maxLagSeconds * sampleRate) {
-      final n = lag - (0.1 * sampleRate).floor();
-      if (n > 0) {
-        fed += n;
-        out(Float32List(min(n, sampleRate * 30)));
-      }
-    }
+  /// 每 100 毫秒一次：声音停了就补静音，补到比会话时间少 0.1 秒。
+  void tick() {
+    final now = elapsed;
+    final stalled = now - _lastTick > stallSeconds;
+    _lastTick = now;
+    if (stalled || now - _lastAdd < maxLagSeconds) return;
+    final lag = (now * sampleRate).floor() - fed;
+    if (lag <= maxLagSeconds * sampleRate) return;
+    final n = lag - (0.1 * sampleRate).floor();
+    if (n <= 0) return;
+    fed += n;
+    out(Float32List(min(n, sampleRate * 30)));
   }
 
   void stop() {

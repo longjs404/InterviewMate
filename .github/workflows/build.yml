@@ -191,6 +191,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out, $data | Out-Null
           $p = Start-Process -FilePath "$rel\InterviewMate.exe" -ArgumentList "--autotest=$out", "--data=$data" -PassThru
           $null = $p.Handle
+          # 自动测试走到链接这一步时写 link_ready.txt（里面是记录名）：再启动一次程序并带上链接，应该转给正在运行的程序
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt 280) {
+            if (Test-Path "$out\link_ready.txt") {
+              $id = (Get-Content "$out\link_ready.txt" -Raw).Trim()
+              Write-Host "second launch with interviewmate://session?id=$id"
+              $p2 = Start-Process -FilePath "$rel\InterviewMate.exe" -ArgumentList "interviewmate://session?id=$id" -PassThru
+              $null = $p2.WaitForExit(20000)
+              Write-Host "second instance exited: $($p2.HasExited)"
+              break
+            }
+            Start-Sleep -Milliseconds 500
+          }
           $done = $p.WaitForExit(300000)
           Get-Content "$out\autotest.log" -ErrorAction SilentlyContinue
           Get-Content "$out\report.json" -ErrorAction SilentlyContinue

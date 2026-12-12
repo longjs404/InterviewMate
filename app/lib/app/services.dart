@@ -241,6 +241,9 @@ class AppServices {
 
   void Function()? _showWindow;
 
+  /// 最近收到的链接（自动测试检查第二次启动转来的链接）。
+  String? lastLink;
+
   /// 收藏表达助手当前的英文表达到 HydroSpeak 句子本（快捷键、按钮、手机遥控）。
   String saveExpression() {
     final msg = linkhub.saveExpression();
@@ -250,6 +253,7 @@ class AppServices {
 
   /// interviewmate:// 链接：session?id= 打开记录，records 记录页，start?mode=meeting&title=&meeting= 开始会话。
   Future<void> handleLink(String link) async {
+    lastLink = link;
     final l = AppLink.parse(link);
     if (l == null) return;
     void show() {

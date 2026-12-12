@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:path/path.dart' as p;
 
 import '../audio/wav.dart';
+import '../core/linkhub.dart';
 import '../core/live_state.dart';
 import '../core/paths.dart';
 import '../core/session_store.dart';
@@ -34,7 +35,20 @@ Future<void> runAutotest(AppServices app, String outDir) async {
     app.settings
       ..set('translation.live_engine', 'off')
       ..set('translation.final_engine', 'llm')
-      ..set('general.auto_review', false);
+      ..set('general.auto_review', false)
+      ..set('linkhub.dir', p.join(out.path, 'LinkHub'));
+    // 联动目录放在测试输出里；假装 ResearchNote 登记过（接收逐句记录）
+    app.linkhub.start();
+    LinkHub(p.join(out.path, 'LinkHub')).writeJson('apps/researchnote.json', {
+      'format': 'linkhub-app',
+      'version': 1,
+      'app': 'researchnote',
+      'name': 'ResearchNote',
+      'app_version': 'test',
+      'scheme': 'researchnote',
+      'updated': isoLocal(DateTime.now()),
+      'accepts': ['transcript'],
+    });
     report['overlays'] = app.overlays != null;
     // 没加 --data 时的默认数据文件夹：不能落到 exe 旁边 Flutter 自己的 data 文件夹里
     final defRoot = Platform.isWindows ? AppPaths.windowsRoot() : '';
@@ -163,7 +177,40 @@ Future<void> runAutotest(AppServices app, String outDir) async {
     final sessions = SessionStore(app.paths.sessions).list();
     report['sessions'] = sessions.length;
     report['transcript_saved'] = sessions.isNotEmpty && sessions.first.file('transcript.md').existsSync();
-    report['ok'] = ok && defRootOk && overlayOk && hideOk && (report['entries'] as int) > 0 && (lan == null || report['lan_connected'] == true) && (app.native?.available ?? true);
+
+    // 联动：会话记进活动；逐句记录发到 ResearchNote；interviewmate:// 链接登记，第二次启动带链接时转给这里
+    var linkOk = true;
+    if (sessions.isNotEmpty) {
+      final info = sessions.first;
+      final hubDir = p.join(out.path, 'LinkHub');
+      final month = '${info.started.year}-${twoDigits(info.started.month)}';
+      final act = File(p.join(hubDir, 'activity', 'interviewmate', '$month.json'));
+      report['linkhub_activity'] = act.existsSync() && act.readAsStringSync().contains('session-${info.name}');
+      try {
+        app.linkhub.sendTranscript(info);
+      } catch (e) {
+        log('sendTranscript: $e');
+      }
+      final rn = Directory(p.join(hubDir, 'inbox', 'researchnote'));
+      report['linkhub_transcript'] = rn.existsSync() && rn.listSync().whereType<File>().any((f) => f.path.endsWith('.json'));
+      linkOk = report['linkhub_activity'] == true && report['linkhub_transcript'] == true;
+      if (Platform.isWindows && app.native?.available == true) {
+        final q = await Process.run('reg', ['query', r'HKCU\Software\Classes\interviewmate\shell\open\command', '/ve']);
+        report['scheme_command'] = '${q.stdout}'.trim();
+        report['scheme_registered'] = '${q.stdout}'.toLowerCase().contains('interviewmate.exe');
+        // CI 看到这个文件后带着链接再启动一次程序
+        File(p.join(out.path, 'link_ready.txt')).writeAsStringSync(info.name);
+        final want = 'interviewmate://session?id=${info.name}';
+        final deadline = DateTime.now().add(const Duration(seconds: 45));
+        while (DateTime.now().isBefore(deadline) && app.lastLink != want) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        report['link_received'] = app.lastLink ?? '';
+        linkOk = linkOk && report['scheme_registered'] == true && app.lastLink == want;
+      }
+    }
+    report['linkhub_ok'] = linkOk;
+    report['ok'] = ok && defRootOk && overlayOk && hideOk && linkOk && (report['entries'] as int) > 0 && (lan == null || report['lan_connected'] == true) && (app.native?.available ?? true);
   } catch (e, st) {
     report['error'] = '$e\n$st';
     report['ok'] = false;
