@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -65,6 +66,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         return 0;
       }
       break;
+    case WM_COPYDATA: {
+      // 第二次启动转来的 interviewmate:// 链接，交给 im_native.dll 转给 Dart
+      auto* cds = reinterpret_cast<COPYDATASTRUCT*>(lparam);
+      if (cds != nullptr && cds->dwData == 0x494D4C4B && cds->lpData != nullptr && cds->cbData >= sizeof(wchar_t)) {
+        std::wstring link(static_cast<const wchar_t*>(cds->lpData), cds->cbData / sizeof(wchar_t));
+        while (!link.empty() && link.back() == L'\0') link.pop_back();
+        HMODULE native = ::GetModuleHandleW(L"im_native.dll");
+        if (native != nullptr) {
+          using RunnerLink = void (*)(const wchar_t*);
+          auto fn = reinterpret_cast<RunnerLink>(::GetProcAddress(native, "im_runner_link"));
+          if (fn != nullptr) fn(link.c_str());
+        }
+        return TRUE;
+      }
+      break;
+    }
     case WM_APP + 0x101:
       // 共享屏幕时隐藏控制面板（im_native.dll 发来，在窗口所属线程里设置）
       ::SetWindowDisplayAffinity(hwnd, wparam != 0 ? 0x00000011 : WDA_NONE);

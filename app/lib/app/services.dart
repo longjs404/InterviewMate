@@ -22,6 +22,7 @@ import '../win/desktop_shell.dart';
 import '../win/native.dart';
 import '../win/native_log.dart';
 import '../win/overlay_manager.dart';
+import 'linkhub_service.dart';
 import 'model_jobs.dart';
 import 'platform_impl.dart';
 
@@ -29,6 +30,10 @@ import 'platform_impl.dart';
 class CliOptions {
   CliOptions(List<String> args) {
     for (final a in args) {
+      if (a.toLowerCase().startsWith('interviewmate://')) {
+        link = a;
+        continue;
+      }
       final i = a.indexOf('=');
       final k = (i < 0 ? a : a.substring(0, i)).replaceFirst(RegExp(r'^--?'), '');
       values[k] = i < 0 ? '' : a.substring(i + 1);
@@ -58,6 +63,9 @@ class CliOptions {
 
   /// 在电脑上用手机界面运行（调试手机端布局用）。
   bool get phoneUi => has('phone-ui');
+
+  /// 被 interviewmate:// 链接启动时的链接。
+  String? link;
 }
 
 /// 整个应用共享的对象。
@@ -77,7 +85,11 @@ class AppServices {
   late final LlmService llm = LlmService(settings);
   late final Controller ctl;
   late final ModelJobs models;
+  late final LinkHubService linkhub;
   final Tts tts = FlutterTtsImpl();
+
+  /// 界面跳转（链接打开记录等）：records 记录页，records:<记录文件夹名> 打开某次记录。
+  final ValueNotifier<String?> nav = ValueNotifier(null);
 
   WinNative? native;
   OverlayManager? overlays;
@@ -195,6 +207,8 @@ class AppServices {
     if (opts.wavMe != null) wavs[Speaker.me] = opts.wavMe!;
     ctl.testWavs = wavs;
     unawaited(ctl.reloadGlossary());
+    linkhub = LinkHubService(settings: settings, paths: paths, ctl: ctl, appVersion: appVersion, desktop: desktop);
+    ctl.onSessionFinished = linkhub.sessionFinished;
   }
 
   Glossary get glossary => ctl.glossary;
@@ -207,14 +221,75 @@ class AppServices {
       overlays = OverlayManager(native: n, settings: settings, state: state, glossary: () => ctl.glossary, onStatus: ctl.status);
       overlays!.start();
       shell = DesktopShell(native: n, settings: settings, ctl: ctl, overlays: overlays!, onShowWindow: showWindow, onQuit: quit);
+      shell!
+        ..onSaveExpression = saveExpression
+        ..onLink = (l) => unawaited(handleLink(l));
       shell!.start();
+      _showWindow = showWindow;
+      if (settings.flag('linkhub.register_scheme', true)) {
+        n.registerScheme('interviewmate', 'InterviewMate', '"${Platform.resolvedExecutable}" "%1"');
+      }
       final bad = shell!.hotkeyStatus.values.where((v) => v.isNotEmpty && v != '未设置').length;
       if (bad > 0) ctl.status('有 $bad 个快捷键注册失败（可能被其他软件占用），请在 设置 → 快捷键 里更换。');
     } else if (Platform.isWindows) {
       ctl.status('Windows 原生组件加载失败，浮窗和快捷键不可用：${n?.lastError ?? ''}');
     }
     if (settings.flag('lan.enabled', true)) await startLan();
+    linkhub.start();
     ctl.status('InterviewMate 已就绪。数据文件夹：${paths.root}');
+  }
+
+  void Function()? _showWindow;
+
+  /// 收藏表达助手当前的英文表达到 HydroSpeak 句子本（快捷键、按钮、手机遥控）。
+  String saveExpression() {
+    final msg = linkhub.saveExpression();
+    ctl.status(msg);
+    return msg;
+  }
+
+  /// interviewmate:// 链接：session?id= 打开记录，records 记录页，start?mode=meeting&title=&meeting= 开始会话。
+  Future<void> handleLink(String link) async {
+    final l = AppLink.parse(link);
+    if (l == null) return;
+    void show() {
+      if (shell?.uiHidden ?? false) shell!.setUiHidden(false);
+      _showWindow?.call();
+    }
+
+    switch (l.action) {
+      case 'session':
+        show();
+        nav.value = 'records:${l.params['id'] ?? ''}';
+      case 'records':
+        show();
+        nav.value = 'records';
+      case 'start':
+        final title = (l.params['title'] ?? '').trim();
+        final meeting = (l.params['meeting'] ?? '').trim();
+        if (ctl.running || ctl.starting) {
+          // 已经在同传：这次的记录记上会议名和 ResearchNote 会议，结束时发过去
+          final s = ctl.session;
+          if (s != null) {
+            if (title.isNotEmpty && s.title.isEmpty) s.title = title;
+            if (meeting.isNotEmpty) s.extraMeta['rn_meeting'] = meeting;
+            s.writeMeta();
+          }
+          ctl.status('已经在同传中${meeting.isNotEmpty ? '，结束后逐句记录发到 ResearchNote 的这场会议' : ''}');
+          return;
+        }
+        final mode = l.params['mode'] ?? '';
+        if ((mode == 'meeting' || mode == 'interview') && settings.str('general.mode') != mode) {
+          settings.set('general.mode', mode);
+          await settings.commit();
+        }
+        ctl.nextTitle = title;
+        ctl.nextMeta = {if (meeting.isNotEmpty) 'rn_meeting': meeting, 'started_by': 'link'};
+        await ctl.start();
+      default:
+        show();
+        ctl.status('不认识的链接：$link');
+    }
   }
 
   Future<void> startLan() async {
@@ -242,6 +317,8 @@ class AppServices {
       return;
     }
     switch (action) {
+      case 'save_expression':
+        saveExpression();
       case 'ai_answer_now':
         ctl.answerNow();
       case 'toggle_auto_answer':
@@ -277,6 +354,7 @@ class AppServices {
     overlays?.applyExclude();
     overlays?.markDirty();
     if (desktop) {
+      linkhub.start();
       final want = settings.flag('lan.enabled', true);
       if (want && (lan == null || !lan!.running || lan!.port != settings.integer('lan.port', 8796))) {
         await lan?.stop();
@@ -300,6 +378,7 @@ class AppServices {
       debugPrint('shutdown: $e');
     }
     try {
+      linkhub.stop();
       await settings.save();
       await lan?.stop();
       await lanClient?.close();

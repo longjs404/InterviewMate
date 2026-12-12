@@ -34,6 +34,9 @@ class DesktopShell {
 
   /// 收藏当前表达（快捷键 / 按钮）。
   void Function()? onSaveExpression;
+
+  /// 第二次启动转来的 interviewmate:// 链接。
+  void Function(String link)? onLink;
   String _trayKey = '';
   Timer? _trayTimer;
   bool started = false;
@@ -253,6 +256,10 @@ class DesktopShell {
         if (e.a == 1) {
           final text = native.inputText().trim();
           if (text.isNotEmpty) ctl.express(text);
+        }
+      case NativeEvent.link:
+        for (final l in native.takeLinks()) {
+          onLink?.call(l);
         }
       case NativeEvent.close:
         if (!_balloonShown) {

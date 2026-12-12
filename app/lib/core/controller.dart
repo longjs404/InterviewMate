@@ -207,6 +207,13 @@ class Controller implements AsrSink {
   Future<void>? _finishing;
   bool _quitting = false;
 
+  /// 下一次会话的名字和要写进记录的内容（ResearchNote 用 interviewmate://start 链接开始时带来）。
+  String nextTitle = '';
+  Map<String, dynamic> nextMeta = {};
+
+  /// 会话结束、记录保存好（复盘或纪要写完）之后调用（联动用）。
+  void Function(SessionInfo info)? onSessionFinished;
+
   /// 状态记录（控制面板的日志框）。
   final List<String> logLines = [];
   final _logCtl = StreamController<String>.broadcast();
@@ -1225,6 +1232,11 @@ class Controller implements AsrSink {
     for (final e in state.entries) {
       session!.logEntry(e);
     }
+    session!.title = nextTitle.isNotEmpty ? nextTitle : (meeting && !mock ? settings.str('meeting.topic').trim() : '');
+    session!.extraMeta.addAll(nextMeta);
+    nextTitle = '';
+    nextMeta = {};
+    session!.writeMeta();
     final record = settings.flag('audio.record', !phone) && !demo;
     final chans = mock ? [Speaker.me] : channels;
     _clock
@@ -1319,6 +1331,18 @@ class Controller implements AsrSink {
     } catch (e) {
       status('保存记录出错：$e');
     }
+    try {
+      await _autoReview(s, entries, mockQa);
+    } finally {
+      try {
+        onSessionFinished?.call(SessionInfo(s.folder, s.started, s.meta));
+      } catch (e) {
+        status('联动出错：${errText(e)}');
+      }
+    }
+  }
+
+  Future<void> _autoReview(SessionWriter s, List<Entry> entries, List<Map<String, dynamic>> mockQa) async {
     final nOther = entries.where((e) => e.isFinal && e.speaker == Speaker.other).length;
     final nMe = entries.where((e) => e.isFinal && e.speaker == Speaker.me).length;
     // 面对面翻译是日常对话，不自动写纪要（记录页可以手动生成）
@@ -1328,7 +1352,11 @@ class Controller implements AsrSink {
       status('没有配置大模型，跳过${meeting || phone ? '纪要' : '复盘'}');
       return;
     }
-    await writeReview(SessionInfo(s.folder, s.started, {'mock': s.mock, 'meeting': s.meeting, 'phone': s.phone, 'f2f': s.f2f}), entries: entries, mockQa: mockQa);
+    try {
+      await writeReview(SessionInfo(s.folder, s.started, s.meta), entries: entries, mockQa: mockQa);
+    } catch (_) {
+      // writeReview 已经在状态栏说明了原因
+    }
   }
 
   /// 生成复盘（面试）或纪要（会议、手机同传），写入 review.md。也可以在记录页手动生成。

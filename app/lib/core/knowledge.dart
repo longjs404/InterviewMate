@@ -21,20 +21,26 @@ class KnowledgeBase {
 
   static const exts = ['.md', '.txt', '.pdf'];
 
+  /// 别的软件（LinkHub）发来的资料放在这个子文件夹，排在自己的资料后面。
+  static const linkHubSub = 'LinkHub';
+
   List<File> files() {
-    final d = Directory(folder);
-    if (!d.existsSync()) return [];
-    final out = d
-        .listSync()
-        .whereType<File>()
-        .where((f) {
-          final name = p.basename(f.path);
-          final low = name.toLowerCase();
-          return exts.any(low.endsWith) && !name.startsWith('~') && !name.startsWith('.') && low != 'readme.txt';
-        })
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    return out;
+    List<File> list(String dir) {
+      final d = Directory(dir);
+      if (!d.existsSync()) return [];
+      return d
+          .listSync()
+          .whereType<File>()
+          .where((f) {
+            final name = p.basename(f.path);
+            final low = name.toLowerCase();
+            return exts.any(low.endsWith) && !name.startsWith('~') && !name.startsWith('.') && low != 'readme.txt';
+          })
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+    }
+
+    return [...list(folder), ...list(p.join(folder, linkHubSub))];
   }
 
   Future<String> text({int maxChars = 20000}) async {

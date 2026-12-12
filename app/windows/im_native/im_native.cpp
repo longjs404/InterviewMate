@@ -18,6 +18,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -1036,6 +1037,43 @@ IM_API int32_t im_capture_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8
 
 IM_API void im_runner_event(int32_t what) {
   if (what == 1) emit(IM_EV_CLOSE, 0, 0);
+}
+
+// ---------------------------------------------------------------- 自定义链接 interviewmate://
+static std::mutex g_link_mu;
+static std::deque<std::wstring> g_links;
+
+IM_API int32_t im_register_scheme(const wchar_t* scheme, const wchar_t* name, const wchar_t* command) {
+  if (!scheme || !name || !command) return 0;
+  const std::wstring base = std::wstring(L"Software\\Classes\\") + scheme;
+  auto set = [](const std::wstring& key, const wchar_t* value, const std::wstring& data) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), value, REG_SZ, data.c_str(),
+                           static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+  };
+  const bool ok = set(base, nullptr, std::wstring(L"URL:") + name + L" Protocol") &&
+                  set(base, L"URL Protocol", L"") &&
+                  set(base + L"\\shell\\open\\command", nullptr, command);
+  return ok ? 1 : 0;
+}
+
+IM_API void im_runner_link(const wchar_t* link) {
+  if (!link || !*link) return;
+  {
+    std::lock_guard<std::mutex> lk(g_link_mu);
+    g_links.emplace_back(link);
+    while (g_links.size() > 20) g_links.pop_front();
+  }
+  emit(IM_EV_LINK, 0, 0);
+}
+
+// 取一个链接：返回长度；没有时返回 -1。
+IM_API int32_t im_take_link(wchar_t* buf, int32_t cap) {
+  std::lock_guard<std::mutex> lk(g_link_mu);
+  if (g_links.empty() || !buf || cap <= 0) return -1;
+  const std::wstring v = g_links.front();
+  g_links.pop_front();
+  wcsncpy_s(buf, cap, v.c_str(), _TRUNCATE);
+  return static_cast<int32_t>(std::min<size_t>(v.size(), static_cast<size_t>(cap - 1)));
 }
 
 }  // extern "C"

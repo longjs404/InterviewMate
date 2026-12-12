@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/services.dart';
 import '../../core/knowledge.dart';
 import '../../core/languages.dart';
+import '../../core/linkhub.dart';
 import '../../core/live_state.dart';
 import '../../core/settings.dart';
 import '../../core/util.dart';
@@ -58,6 +59,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (app.desktop) const _Section('display', '浮窗显示', Icons.picture_in_picture_alt_outlined),
     if (win) const _Section('share', '共享屏幕', Icons.screen_share_outlined),
     if (app.desktop) const _Section('lan', '手机连接', Icons.wifi),
+    if (app.desktop) const _Section('linkhub', '联动', Icons.hub_outlined),
     const _Section('advanced', '高级', Icons.settings_outlined),
   ];
 
@@ -213,6 +215,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'display' => _display(),
     'share' => _share(),
     'lan' => _lan(),
+    'linkhub' => _linkhub(),
     _ => _advanced(),
   };
 
@@ -524,6 +527,56 @@ class _SettingsPageState extends State<SettingsPage> {
     SwitchField(d, 'lan.allow_control', '允许手机遥控（AI 立即回答、求助、中译英、开始/停止）', def: true),
     SwitchField(d, 'lan.share_settings', '允许手机从电脑导入大模型、云识别、术语表设置', def: true, help: '导入时需要口令；不想把 API Key 传到手机就关掉'),
   ]);
+
+  Widget _linkhub() {
+    final hub = app.linkhub;
+    final apps = hub.apps();
+    String accepts(Map<String, dynamic> m) => [for (final k in asList(m['accepts'])) _kindNames['$k'] ?? '$k'].join('、');
+    return _col([
+      SwitchField(d, 'linkhub.enabled', '和 LitDesk、ResearchNote、HydroSpeak、ReviewMe 联动', def: true, help: '几个软件指向同一个联动目录就能互相发送内容'),
+      TextSetting(d, 'linkhub.dir', '联动目录', hint: defaultLinkHubDir(), help: '留空用 文档\\LinkHub；要和其他软件设置里的联动目录一致'),
+      const GroupTitle('自动发送'),
+      SwitchField(d, 'linkhub.auto_transcript', '会议结束后把逐句记录（原文、译文、纪要）发到 ResearchNote', def: true, help: 'ResearchNote 会把它放进时间重叠的会议；面试的记录只在记录页手动发'),
+      SwitchField(d, 'linkhub.auto_review_note', '复盘或纪要写好后记进 ReviewMe 当天的复盘'),
+      SwitchField(d, 'linkhub.activity', '每次会话记进联动活动（ReviewMe 复盘时汇总时长和次数）', def: true),
+      if (win) SwitchField(d, 'linkhub.register_scheme', '登记 interviewmate:// 链接（在别的软件里点链接能打开记录、开始同传）', def: true),
+      const GroupTitle('联动目录里的软件'),
+      if (!hub.running) const Hint('联动没有打开，或者联动目录不能写。保存设置后会重新连接。'),
+      if (hub.running && apps.isEmpty) const Hint('还没有其他软件登记。打开一次 LitDesk、ResearchNote、HydroSpeak 或 ReviewMe，并确认它们的联动目录和这里一样。'),
+      for (final e in apps.entries)
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.apps, size: 20),
+          title: Text('${asStr(e.value['name'], e.key)} ${asStr(e.value['app_version'])}'),
+          subtitle: Text('接收：${accepts(e.value)}'),
+        ),
+      const GroupTitle('可以做什么'),
+      const Hint(
+        '• 记录页：发到 ResearchNote、记入 ReviewMe、每句右边的书签按钮把英文句子收藏到 HydroSpeak 句子本\n'
+        '• 表达助手：Ctrl+Alt+K（或控制台按钮、手机遥控）把当前的英文表达收藏到 HydroSpeak\n'
+        '• LitDesk 发来的生词表：带中文的术语自动加入术语表（翻译统一用词、识别热词）\n'
+        '• 别的软件发来的笔记、文献对比：放进知识库的 LinkHub 文件夹，AI 回答和表达助手会参考\n'
+        '• 链接 interviewmate://start?mode=meeting&title=会议名 开始会议同传，interviewmate://session?id=记录名 打开记录',
+      ),
+      if (hub.message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Hint('最近：${hub.message}')),
+    ]);
+  }
+
+  static const _kindNames = {
+    'note': '笔记',
+    'comparison': '文献对比',
+    'question': '问题',
+    'action': '行动',
+    'transcript': '会议逐句记录',
+    'sentence': '句子',
+    'vocab': '生词表',
+    'review_note': '复盘',
+    'signal': '信号',
+    'decision': '决定',
+    'task': '待办',
+    'paper': '文献',
+  };
 
   Widget _advanced() => _col([
     const GroupTitle('模型下载', top: 0),

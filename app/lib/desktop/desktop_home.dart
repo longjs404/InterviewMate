@@ -30,6 +30,24 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   AppServices get app => widget.app;
 
+  @override
+  void initState() {
+    super.initState();
+    app.nav.addListener(_onNav);
+  }
+
+  @override
+  void dispose() {
+    app.nav.removeListener(_onNav);
+    super.dispose();
+  }
+
+  /// 链接要打开记录时切到记录页（记录页自己选中那一次）。
+  void _onNav() {
+    final v = app.nav.value;
+    if (v != null && v.startsWith('records') && mounted) setState(() => _tab = 2);
+  }
+
   static const _dests = [
     (Icons.dashboard_outlined, Icons.dashboard, '控制台'),
     (Icons.subtitles_outlined, Icons.subtitles, '实时'),
@@ -298,6 +316,12 @@ class _DashboardState extends State<Dashboard> {
                             OutlinedButton.icon(onPressed: () => ctl.fireHint('我主动求助', force: true), icon: const Icon(Icons.support, size: 18), label: const Text('求助')),
                             OutlinedButton.icon(onPressed: _express, icon: const Icon(Icons.translate, size: 18), label: const Text('中译英')),
                             OutlinedButton.icon(onPressed: ctl.quickPhrases, icon: const Icon(Icons.sos_outlined, size: 18), label: const Text('应急表达')),
+                            if (app.linkhub.canSend('hydrospeak', 'sentence'))
+                              OutlinedButton.icon(
+                                onPressed: () => toast(context, app.saveExpression()),
+                                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                                label: const Text('收藏表达到 HydroSpeak'),
+                              ),
                           ],
                         ),
                       ],
@@ -463,6 +487,12 @@ class _LivePageState extends State<LivePage> {
                   OutlinedButton(onPressed: () => app.ctl.fireHint('我主动求助', force: true), child: const Text('求助')),
                   const SizedBox(width: 6),
                   OutlinedButton(onPressed: app.ctl.quickPhrases, child: const Text('应急表达')),
+                  if (app.linkhub.canSend('hydrospeak', 'sentence'))
+                    IconButton(
+                      tooltip: '收藏当前表达到 HydroSpeak 句子本（Ctrl+Alt+K）',
+                      onPressed: () => toast(context, app.saveExpression()),
+                      icon: const Icon(Icons.bookmark_add_outlined),
+                    ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: TextField(

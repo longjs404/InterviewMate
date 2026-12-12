@@ -212,6 +212,7 @@ class _ViewerPageState extends State<ViewerPage> {
               ? [
                   _btn(Icons.support, '求助', () => _cmd('assistant_help_now')),
                   _btn(Icons.sos_outlined, '应急', () => _cmd('quick_phrases')),
+                  if (widget.remote) _btn(Icons.bookmark_add_outlined, '收藏', () => _cmd('save_expression')),
                   Expanded(
                     child: TextField(
                       controller: _ex,

@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../app/linkhub_service.dart';
 import '../app/services.dart';
+import '../core/linkhub.dart';
 import '../core/live_state.dart';
 import '../core/session_store.dart';
 import '../core/util.dart';
@@ -30,7 +32,38 @@ class _RecordsPageState extends State<RecordsPage> {
     super.initState();
     _reload();
     widget.app.state.addListener(_onState);
+    widget.app.nav.addListener(_onNav);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onNav());
   }
+
+  /// 链接 interviewmate://session?id= 打开某次记录。
+  void _onNav() {
+    final v = widget.app.nav.value;
+    if (v == null || !v.startsWith('records') || !mounted) return;
+    widget.app.nav.value = null;
+    final id = v.startsWith('records:') ? v.substring('records:'.length) : '';
+    _reload();
+    if (id.isEmpty) return;
+    final hit = _list.where((x) => x.name == id).firstOrNull;
+    if (hit == null) {
+      toast(context, '没有找到这次记录（$id），可能已经删除', error: true);
+      return;
+    }
+    if (MediaQuery.sizeOf(context).width >= 760) {
+      setState(() => _sel = hit);
+    } else {
+      _open(hit);
+    }
+  }
+
+  void _open(SessionInfo s) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: Text(dateTimeText(s.started))),
+        body: SessionDetail(app: widget.app, info: s, onChanged: _reload),
+      ),
+    ),
+  );
 
   bool _wasRunning = false;
 
@@ -44,6 +77,7 @@ class _RecordsPageState extends State<RecordsPage> {
   @override
   void dispose() {
     widget.app.state.removeListener(_onState);
+    widget.app.nav.removeListener(_onNav);
     super.dispose();
   }
 
@@ -75,20 +109,13 @@ class _RecordsPageState extends State<RecordsPage> {
                 selected: wide && _sel?.folder == s.folder,
                 selectedTileColor: const Color(0xFFE8EEFF),
                 leading: Icon(s.mock ? Icons.record_voice_over_outlined : (s.phone ? Icons.phone_android : (s.meeting ? Icons.groups_outlined : Icons.person_outline))),
-                title: Text(s.title.isNotEmpty ? s.title : dateTimeText(s.started)),
+                title: Text(s.title.isNotEmpty ? '${s.title} · ${dateTimeText(s.started)}' : dateTimeText(s.started)),
                 subtitle: Text(_sub(s)),
                 onTap: () {
                   if (wide) {
                     setState(() => _sel = s);
                   } else {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Scaffold(
-                          appBar: AppBar(title: Text(dateTimeText(s.started))),
-                          body: SessionDetail(app: widget.app, info: s, onChanged: _reload),
-                        ),
-                      ),
-                    );
+                    _open(s);
                   }
                 },
               );
@@ -175,6 +202,51 @@ class _SessionDetailState extends State<SessionDetail> {
     await SharePlus.instance.share(ShareParams(files: files, subject: 'InterviewMate ${dateTimeText(s.started)}'));
   }
 
+  LinkHubService get _hub => widget.app.linkhub;
+
+  void _send(String what) {
+    try {
+      final String msg;
+      switch (what) {
+        case 'researchnote':
+          _hub.sendTranscript(s);
+          msg = '逐句记录已发到 ResearchNote，会放进时间重叠的会议（没有就新建一场）';
+        default:
+          _hub.sendReviewNote(s);
+          msg = '已记进 ReviewMe ${dayText(s.started)} 的复盘';
+      }
+      toast(context, msg);
+      setState(() {});
+    } catch (e) {
+      toast(context, errText(e), error: true);
+    }
+  }
+
+  Future<void> _rename() async {
+    final t = await promptText(context, '记录名称', initial: s.title, hint: '例如：组会 12 月 11 日、某某教授面试');
+    if (t == null) return;
+    s.updateMeta({'title': t.trim()});
+    widget.onChanged?.call();
+    if (mounted) setState(() {});
+  }
+
+  /// 收藏一句到 HydroSpeak 句子本：英文原句 + 译文。
+  void _saveSentence(Entry e) {
+    final en = hasCjk(e.text) ? e.shownTrans : e.text;
+    final zh = hasCjk(e.text) ? e.text : e.shownTrans;
+    try {
+      _hub.sendSentence(en, zh: zh, note: 'InterviewMate ${s.kindText} ${dateTimeText(s.started)}', section: s.meeting ? '会议表达' : '面试表达', link: sessionLink(s.name));
+      toast(context, '已收藏到 HydroSpeak 句子本');
+    } catch (e) {
+      toast(context, errText(e), error: true);
+    }
+  }
+
+  String _sentText(String to) {
+    final t = _hub.sentAt(s, to);
+    return t == null ? '' : '（${twoDigits(t.month)}-${twoDigits(t.day)} ${twoDigits(t.hour)}:${twoDigits(t.minute)} 已发过）';
+  }
+
   Future<void> _delete() async {
     if (!await confirm(context, '删除记录', '确定删除 ${dateTimeText(s.started)} 的记录（包括录音）？', ok: '删除', danger: true)) return;
     SessionStore(widget.app.paths.sessions).delete(s);
@@ -185,6 +257,7 @@ class _SessionDetailState extends State<SessionDetail> {
   @override
   Widget build(BuildContext context) {
     final other = s.meeting ? '发言人' : (s.phone ? '对方' : '面试官');
+    final canSaveSentence = _hub.canSend('hydrospeak', 'sentence');
     return DefaultTabController(
       length: 2,
       initialIndex: _review.isNotEmpty ? 1 : 0,
@@ -217,6 +290,19 @@ class _SessionDetailState extends State<SessionDetail> {
                   icon: const Icon(Icons.copy, size: 18),
                   label: const Text('复制'),
                 ),
+                OutlinedButton.icon(onPressed: _rename, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('改名')),
+                if (_hub.canSend('researchnote', 'transcript'))
+                  OutlinedButton.icon(
+                    onPressed: _entries.isEmpty ? null : () => _send('researchnote'),
+                    icon: const Icon(Icons.forward_to_inbox, size: 18),
+                    label: Text('发到 ResearchNote${_sentText('researchnote')}'),
+                  ),
+                if (_hub.canSend('reviewme', 'review_note'))
+                  OutlinedButton.icon(
+                    onPressed: () => _send('reviewme'),
+                    icon: const Icon(Icons.event_note_outlined, size: 18),
+                    label: Text('记入 ReviewMe${_sentText('reviewme')}'),
+                  ),
                 IconButton(tooltip: '删除', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
               ],
             ),
@@ -250,7 +336,19 @@ class _SessionDetailState extends State<SessionDetail> {
                                   ],
                                 ),
                                 const SizedBox(height: 2),
-                                SelectableText(e.text, style: const TextStyle(fontSize: 15)),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: SelectableText(e.text, style: const TextStyle(fontSize: 15))),
+                                    if (canSaveSentence)
+                                      IconButton(
+                                        tooltip: '收藏这句到 HydroSpeak 句子本',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => _saveSentence(e),
+                                        icon: const Icon(Icons.bookmark_add_outlined, size: 18, color: AppColors.muted),
+                                      ),
+                                  ],
+                                ),
                                 if (e.shownTrans.isNotEmpty) SelectableText(e.shownTrans, style: const TextStyle(fontSize: 15, color: Color(0xFFB45309))),
                               ],
                             ),

@@ -77,7 +77,7 @@ void main() {
       await shot(tester, 'ui_desktop_$name');
     }
     // 设置的几个分类
-    for (final sec in ['大模型', '语音识别', '浮窗显示', '术语表']) {
+    for (final sec in ['大模型', '语音识别', '浮窗显示', '术语表', '联动']) {
       await tester.tap(find.text(sec).first);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));

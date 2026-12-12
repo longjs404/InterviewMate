@@ -199,6 +199,15 @@ Map<String, dynamic> defaultSettings({bool mobile = false}) => {
     'last_host': '',
     'last_token': '',
   },
+  // 联动（电脑端）：和 LitDesk、ResearchNote、HydroSpeak、ReviewMe 通过 LinkHub 文件夹交换数据
+  'linkhub': {
+    'enabled': true,
+    'dir': '', // 联动目录，留空用 文档\LinkHub
+    'auto_transcript': true, // 会议结束后把逐句记录发到 ResearchNote（放进时间重叠的会议）
+    'auto_review_note': false, // 复盘或纪要写好后记进 ReviewMe 当天的复盘
+    'activity': true, // 每次会话记进活动，ReviewMe 复盘时汇总
+    'register_scheme': true, // 登记 interviewmate:// 链接（别的软件里点链接能打开记录或开始同传）
+  },
   // 面对面翻译（手机竖屏）
   'f2f': {
     'my_lang': 'zh', // 我说的语言（下半屏显示成这种语言）

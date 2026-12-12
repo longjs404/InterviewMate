@@ -20,6 +20,7 @@ enum {
   IM_EV_AUDIO = 7,           // a = 通道，b = 1 设备停止
   IM_EV_CLOSE = 8,           // 主窗口点了关闭（已隐藏到托盘）
   IM_EV_DISPLAY = 9,         // 显示器或缩放变化
+  IM_EV_LINK = 10,           // 收到 interviewmate:// 链接（第二次启动时转来），用 im_take_link 取
 };
 
 typedef void (*im_event_cb)(int32_t kind, int32_t a, int32_t b);
@@ -77,6 +78,11 @@ IM_API int32_t im_audio_read(int32_t ch, float* out, int32_t max);
 IM_API void im_audio_stop(int32_t ch);
 IM_API float im_audio_peak(int32_t ch);
 IM_API void im_audio_set_callback(im_event_cb cb);
+
+// 自定义链接：在当前用户下登记 interviewmate://；运行中的程序收到第二次启动转来的链接
+IM_API int32_t im_register_scheme(const wchar_t* scheme, const wchar_t* name, const wchar_t* command);
+IM_API void im_runner_link(const wchar_t* link);
+IM_API int32_t im_take_link(wchar_t* buf, int32_t cap);
 
 #ifdef __cplusplus
 }

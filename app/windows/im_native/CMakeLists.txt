@@ -7,4 +7,4 @@ target_compile_features(im_native PRIVATE cxx_std_17)
 # 源文件里有中文：按 UTF-8 编译；miniaudio 有较多警告，不当作错误
 target_compile_options(im_native PRIVATE /utf-8 /W3 /EHsc /wd4244 /wd4267)
 target_compile_definitions(im_native PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(im_native PRIVATE user32 gdi32 shell32 shcore ole32)
+target_link_libraries(im_native PRIVATE user32 gdi32 shell32 shcore ole32 advapi32)

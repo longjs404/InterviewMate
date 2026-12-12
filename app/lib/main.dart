@@ -71,6 +71,8 @@ class _InterviewMateAppState extends State<InterviewMateApp> {
     }
     if (opts.demo) {
       await app.ctl.start(demo: true);
+    } else if (opts.link != null) {
+      await app.handleLink(opts.link!);
     } else if (app.settings.flag('general.auto_start') || opts.wavOther != null) {
       await app.ctl.start();
     }

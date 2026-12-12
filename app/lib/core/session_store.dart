@@ -43,24 +43,26 @@ class SessionWriter {
   double duration = 0;
   String title = '';
 
+  /// 其他写进 meta.json 的内容（例如 ResearchNote 会议 id）。
+  final Map<String, dynamic> extraMeta = {};
+
   String path(String name) => p.join(folder, name);
 
   WavWriter openRecorder(String channel) => recorders[channel] ??= WavWriter(path('$channel.wav'));
 
-  void writeMeta() {
-    File(path('meta.json')).writeAsStringSync(
-      const JsonEncoder.withIndent(' ').convert({
-        'started': started.toIso8601String(),
-        'mock': mock,
-        'meeting': meeting,
-        'phone': phone,
-        if (f2f) 'f2f': true,
-        if (langs.isNotEmpty) 'langs': langs,
-        'duration': duration,
-        'title': title,
-      }),
-    );
-  }
+  Map<String, dynamic> get meta => {
+    'started': started.toIso8601String(),
+    'mock': mock,
+    'meeting': meeting,
+    'phone': phone,
+    if (f2f) 'f2f': true,
+    if (langs.isNotEmpty) 'langs': langs,
+    'duration': duration,
+    'title': title,
+    ...extraMeta,
+  };
+
+  void writeMeta() => File(path('meta.json')).writeAsStringSync(const JsonEncoder.withIndent(' ').convert(meta));
 
   void logEvent(String kind, [Map<String, dynamic> data = const {}]) {
     final raf = _events;
@@ -147,6 +149,20 @@ class SessionInfo {
   File file(String n) => File(p.join(folder, n));
 
   bool get hasReview => file('review.md').existsSync();
+
+  /// 语言，例如 en>zh。
+  String get langs => asStr(meta['langs']);
+
+  /// 改 meta.json 里的几项（改名、记下发到了哪个软件）。
+  void updateMeta(Map<String, dynamic> patch) {
+    meta.addAll(patch);
+    try {
+      final f = file('meta.json');
+      final cur = f.existsSync() ? asMap(jsonDecode(f.readAsStringSync())) : <String, dynamic>{};
+      cur.addAll(patch);
+      f.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(cur));
+    } catch (_) {}
+  }
 
   bool get hasRecording =>
       file('recording_stereo.wav').existsSync() || file('${Speaker.other}.wav').existsSync() || file('${Speaker.me}.wav').existsSync();

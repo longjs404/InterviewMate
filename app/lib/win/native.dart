@@ -13,7 +13,7 @@ class NativeEvent {
   final int a;
   final int b;
 
-  static const hotkey = 1, trayMenu = 2, trayClick = 3, overlayMoved = 4, overlaySized = 5, input = 6, audio = 7, close = 8, display = 9;
+  static const hotkey = 1, trayMenu = 2, trayClick = 3, overlayMoved = 4, overlaySized = 5, input = 6, audio = 7, close = 8, display = 9, link = 10;
 }
 
 class Monitor {
@@ -96,6 +96,8 @@ class WinNative {
   late final int Function(int, Pointer<Float>, int) _audioRead;
   late final void Function(int) _audioStop;
   late final double Function(int) _audioPeak;
+  late final int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Utf16>) _registerScheme;
+  late final int Function(Pointer<Utf16>, int) _takeLink;
 
   void _bind() {
     final l = _lib;
@@ -138,6 +140,41 @@ class WinNative {
     _audioRead = l.lookupFunction<Int32 Function(Int32, Pointer<Float>, Int32), int Function(int, Pointer<Float>, int)>('im_audio_read');
     _audioStop = l.lookupFunction<Void Function(Int32), void Function(int)>('im_audio_stop');
     _audioPeak = l.lookupFunction<Float Function(Int32), double Function(int)>('im_audio_peak');
+    _registerScheme = l.lookupFunction<Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Utf16>), int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Utf16>)>(
+      'im_register_scheme',
+    );
+    _takeLink = l.lookupFunction<Int32 Function(Pointer<Utf16>, Int32), int Function(Pointer<Utf16>, int)>('im_take_link');
+  }
+
+  // ---------------------------------------------------------------- 自定义链接
+  /// 在当前用户下登记 scheme://（别的软件里点链接会打开 InterviewMate）。
+  bool registerScheme(String scheme, String name, String command) {
+    if (!available) return false;
+    final a = scheme.toNativeUtf16(), b = name.toNativeUtf16(), c = command.toNativeUtf16();
+    try {
+      return _registerScheme(a, b, c) == 1;
+    } finally {
+      malloc.free(a);
+      malloc.free(b);
+      malloc.free(c);
+    }
+  }
+
+  /// 取出第二次启动转来的链接。
+  List<String> takeLinks() {
+    if (!available) return const [];
+    final out = <String>[];
+    final buf = malloc<Uint16>(4096);
+    try {
+      for (var i = 0; i < 20; i++) {
+        final n = _takeLink(buf.cast<Utf16>(), 4096);
+        if (n < 0) break;
+        if (n > 0) out.add(buf.cast<Utf16>().toDartString(length: n));
+      }
+    } finally {
+      malloc.free(buf);
+    }
+    return out;
   }
 
   T _withStr<T>(String s, T Function(Pointer<Utf16>) fn) {
