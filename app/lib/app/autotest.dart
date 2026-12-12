@@ -390,6 +390,11 @@ Future<bool> _runAssistantCase(AppServices app, Map<String, dynamic> c, Map<Stri
     r['download_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
   }
   r['cloud_ready'] = app.llm.ready('assistant');
+  // 场景：英语面试（前面几项把会议语言改成了中文，这里改回来；会议语言是中文时提示本来就该写中文）
+  app.settings
+    ..set('general.mode', 'interview')
+    ..set('general.source_lang', asStr(c['source'], 'en'))
+    ..set('general.target_lang', asStr(c['target'], 'zh'));
   final sw = Stopwatch()..start();
   final loaded = await app.ctl.ensureLocalLlm();
   r['load_s'] = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
