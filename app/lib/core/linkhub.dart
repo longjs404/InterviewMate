@@ -1,3 +1,4 @@
+import 'package:longjs_linkhub/linkhub.dart' as shared;
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,23 +11,13 @@ import 'util.dart';
 
 const linkAppId = 'interviewmate';
 
-const linkAppNames = {
-  'litdesk': 'LitDesk',
-  'researchnote': 'ResearchNote',
-  'hydrospeak': 'HydroSpeak',
-  'reviewme': 'ReviewMe',
-  'interviewmate': 'InterviewMate',
-};
+const linkAppNames = shared.names;
 
 /// 收件箱接受的条目：vocab（带中文的术语进术语表）、note 和 comparison（资料进知识库，AI 回答和表达助手参考）。
-const interviewMateAccepts = ['vocab', 'note', 'comparison'];
+const interviewMateAccepts = shared.interviewKinds;
 
 /// 默认联动目录：%USERPROFILE%\Documents\LinkHub（和其他几个软件一致）。
-String defaultLinkHubDir() {
-  final env = Platform.environment;
-  final home = env['USERPROFILE'] ?? env['HOME'] ?? Directory.systemTemp.path;
-  return p.join(home, 'Documents', 'LinkHub');
-}
+String defaultLinkHubDir([String local = '']) => shared.directory(local);
 
 /// 带时区的本地时间：2026-12-11T12:06:00+08:00。
 String isoLocal(DateTime t) {
@@ -70,18 +61,7 @@ class LinkHub {
   bool get exists => Directory(root).existsSync();
 
   /// 先写 .tmp 再改名覆盖。
-  void writeJson(String rel, Object data) {
-    final f = File(path(rel));
-    f.parent.createSync(recursive: true);
-    final tmp = File('${f.path}.tmp');
-    tmp.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(data), flush: true);
-    try {
-      tmp.renameSync(f.path);
-    } on FileSystemException {
-      if (f.existsSync()) f.deleteSync();
-      tmp.renameSync(f.path);
-    }
-  }
+  void writeJson(String rel, Object data) => shared.writeJson(path(rel), data);
 
   Map<String, dynamic>? readJson(String rel) {
     try {
@@ -107,19 +87,7 @@ class LinkHub {
   });
 
   /// 登记过的其他软件：编号 → 登记内容。
-  Map<String, Map<String, dynamic>> apps() {
-    final out = <String, Map<String, dynamic>>{};
-    final d = Directory(path('apps'));
-    if (!d.existsSync()) return out;
-    for (final f in d.listSync().whereType<File>()) {
-      if (!f.path.endsWith('.json')) continue;
-      final m = readJson('apps/${p.basename(f.path)}');
-      if (m == null || m['format'] != 'linkhub-app' || asInt(m['version']) != 1) continue;
-      final id = asStr(m['app']);
-      if (id.isNotEmpty && id != linkAppId) out[id] = m;
-    }
-    return out;
-  }
+  Map<String, Map<String, dynamic>> apps() => shared.registered(root, exclude: linkAppId);
 
   bool accepts(String app, String kind) => asList(apps()[app]?['accepts']).map((x) => '$x').contains(kind);
 
