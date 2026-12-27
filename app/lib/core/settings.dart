@@ -255,7 +255,16 @@ class Settings extends ChangeNotifier {
     }
   }
 
-  Future<void> save() async {
+  // Serialize writes to the same temporary file (including simultaneous LAN and UI updates).
+  Future<void> _writes = Future<void>.value();
+
+  Future<void> save() {
+    final next = _writes.then((_) => _saveNow());
+    _writes = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _saveNow() async {
     if (path.isEmpty) return;
     final f = File(path);
     await f.parent.create(recursive: true);
