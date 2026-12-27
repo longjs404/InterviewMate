@@ -196,6 +196,36 @@ class _Channel {
   _Channel(this.vad);
 
   final so.VoiceActivityDetector vad;
+
+  // Silero processes one 32 ms window at a time. Input callbacks have
+  // variable lengths, so carry the remainder across callbacks.
+  static const window = 512;
+  final _frame = Float32List(window);
+  int _used = 0;
+  int lastFinalEnd = 0;
+
+  void accept(Float32List samples) {
+    var offset = 0;
+    while (offset < samples.length) {
+      final count = min(window - _used, samples.length - offset);
+      _frame.setRange(_used, _used + count, samples, offset);
+      _used += count;
+      offset += count;
+      if (_used == window) {
+        vad.acceptWaveform(_frame);
+        _used = 0;
+      }
+    }
+  }
+
+  void flush() {
+    if (_used > 0) {
+      _frame.fillRange(_used, window, 0.0);
+      vad.acceptWaveform(_frame);
+      _used = 0;
+    }
+    vad.flush();
+  }
   final List<_Chunk> chunks = [];
   int total = 0;
   bool inSpeech = false;
@@ -296,7 +326,7 @@ Future<void> _workerMain(List<dynamic> args) async {
         minSilenceDuration: (cfg['silence'] as num).toDouble(),
         minSpeechDuration: minSpeech,
         maxSpeechDuration: (cfg['maxseg'] as num).toDouble(),
-        windowSize: 512,
+        windowSize: _Channel.window,
       ),
       numThreads: 1,
       debug: false,
@@ -311,12 +341,24 @@ Future<void> _workerMain(List<dynamic> args) async {
       final t0 = seg.start / 16000, t1 = (seg.start + seg.samples.length) / 16000;
       String text;
       try {
-        text = _decode(rec, seg.samples);
+        // Recover quiet onsets without decoding any previous utterance twice.
+        // Keep the timestamps tied to the detector, not the extra context.
+        if (cfg['type'] == 'sensevoice') {
+          const pre = 3200;
+          final lead = c.slice(max(c.lastFinalEnd, seg.start - pre), seg.start);
+          final samples = Float32List(pre + seg.samples.length)
+            ..setRange(pre - lead.length, pre, lead)
+            ..setRange(pre, pre + seg.samples.length, seg.samples);
+          text = _decode(rec, samples);
+        } else {
+          text = _decode(rec, seg.samples);
+        }
       } catch (e) {
         main.send({'type': 'error', 'ch': ch, 'msg': '$e'});
         text = '';
       }
       c.speechStart = seg.start + seg.samples.length;
+      c.lastFinalEnd = c.speechStart;
       c.lastText = '';
       c.inSpeech = false;
       main.send({'type': 'final', 'ch': ch, 'text': text, 't0': t0, 't1': t1});
@@ -343,7 +385,7 @@ Future<void> _workerMain(List<dynamic> args) async {
       final c = channels[ch];
       if (c == null) continue;
       final x = (msg['data'] as TransferableTypedData).materialize().asFloat32List();
-      c.vad.acceptWaveform(x);
+      c.accept(x);
       c.add(x);
       finals(ch, c);
       if (c.vad.isDetected()) {
@@ -374,7 +416,7 @@ Future<void> _workerMain(List<dynamic> args) async {
       }
     } else if (cmd == 'flush') {
       for (final e in channels.entries) {
-        e.value.vad.flush();
+        e.value.flush();
         finals(e.key, e.value);
       }
       main.send({'type': 'flushed'});
