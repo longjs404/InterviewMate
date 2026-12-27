@@ -10,9 +10,9 @@
 
 | 文件 | 用途 |
 |---|---|
-| `InterviewMate-Setup-2.0.0.exe` | Windows 10 2004 及以上，64 位。装到当前用户目录，不需要管理员权限 |
-| `InterviewMate-2.0.0-portable.zip` | Windows 便携版，解压即用，设置、记录和模型都在 `userdata` 文件夹里，可以放 U 盘 |
-| `InterviewMate-2.0.0-<编号>.apk` | 安卓 7.0 及以上（64 位手机） |
+| `InterviewMate-Setup-2.0.1.exe` | Windows 10 2004 及以上，64 位。装到当前用户目录，不需要管理员权限 |
+| `InterviewMate-2.0.1-portable.zip` | Windows 便携版，解压即用，设置、记录和模型都在 `userdata` 文件夹里，可以放 U 盘 |
+| `InterviewMate-2.0.1-<编号>.apk` | 安卓 7.0 及以上（64 位手机） |
 
 每次往 main 分支推送代码，GitHub 都会重新跑测试、打包并更新这个 latest 版本。
 

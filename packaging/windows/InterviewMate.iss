@@ -1,6 +1,6 @@
-; InterviewMate Windows 安装包（Inno Setup 6）。CI 里用：ISCC /DAppVersion=2.0.0 /DBuildNumber=12 InterviewMate.iss
+; InterviewMate Windows 安装包（Inno Setup 6）。CI 里用：ISCC /DAppVersion=2.0.1 /DBuildNumber=12 InterviewMate.iss
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "2.0.1"
 #endif
 #ifndef BuildNumber
   #define BuildNumber "0"

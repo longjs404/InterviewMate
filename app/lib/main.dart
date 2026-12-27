@@ -1,3 +1,4 @@
+import 'package:longjs_linkhub/plans.dart' as shared;
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
@@ -89,6 +90,8 @@ class _InterviewMateAppState extends State<InterviewMateApp> {
     title: 'InterviewMate',
     debugShowCheckedModeBanner: false,
     theme: appTheme(),
-    home: app.desktop ? DesktopHome(app) : MobileHome(app),
+    home: app.desktop
+        ? shared.PlanFrame(root: app.linkhub.enabled ? app.linkhub.dir : '', compact: true, child: DesktopHome(app))
+        : MobileHome(app),
   );
 }

@@ -38,7 +38,7 @@ class LinkHubService extends ChangeNotifier {
 
   String get dir {
     final d = settings.str('linkhub.dir').trim();
-    return d.isEmpty ? defaultLinkHubDir() : d;
+    return defaultLinkHubDir(d);
   }
 
   bool get running => hub != null;
