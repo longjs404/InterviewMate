@@ -23,7 +23,8 @@
     <application
         android:label="InterviewMate"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/suite_launcher"
+        android:roundIcon="@mipmap/suite_launcher"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
