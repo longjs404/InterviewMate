@@ -344,7 +344,7 @@ Future<void> _workerMain(List<dynamic> args) async {
         // Recover quiet onsets without decoding any previous utterance twice.
         // Keep the timestamps tied to the detector, not the extra context.
         if (cfg['type'] == 'sensevoice') {
-          const pre = 3200;
+          const pre = 4 * _Channel.window; // 128 ms at 16 kHz
           final lead = c.slice(max(c.lastFinalEnd, seg.start - pre), seg.start);
           final samples = Float32List(pre + seg.samples.length)
             ..setRange(pre - lead.length, pre, lead)
