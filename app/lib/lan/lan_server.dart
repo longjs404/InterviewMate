@@ -115,7 +115,7 @@ class LanServer {
     }
     _sub = state.events.listen(_onEvent);
     _flush = Timer.periodic(const Duration(milliseconds: 100), (_) => _flushPending());
-    onStatus?.call('手机连接已开启：${ips.isEmpty ? '没有找到局域网地址' : '${ips.first}:$port'}，口令 $token');
+    onStatus?.call('手机连接已开启：${ips.isEmpty ? '没有找到局域网地址' : '${ips.first}:$port'}，请在手机连接页查看配对信息');
     _changed();
     return true;
   }
