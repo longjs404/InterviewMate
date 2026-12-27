@@ -2,7 +2,7 @@ name: interviewmate
 description: "InterviewMate 面试与会议同传助手：电脑端实时识别、翻译、AI 回答浮窗；手机端局域网显示和独立同传。"
 publish_to: 'none'
 
-version: 2.0.0
+version: 2.0.1
 
 environment:
   sdk: ^3.14.0

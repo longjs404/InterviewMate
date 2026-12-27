@@ -9,7 +9,7 @@ import '../core/util.dart';
 import '../llm/llm.dart';
 import 'web_viewer.dart';
 
-const appVersion = '2.0.0';
+const appVersion = '2.0.1';
 const discoveryPort = 8797;
 const discoveryProbe = 'INTERVIEWMATE_DISCOVER_V1';
 

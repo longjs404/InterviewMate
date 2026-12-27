@@ -142,7 +142,8 @@ class EnergySegmenter {
         }
       } else {
         _preroll.add(frame);
-        if (_preroll.length > 10) _preroll.removeFirst();
+        // Keep 600 ms including the three confirmation frames for soft onsets.
+        if (_preroll.length > 20) _preroll.removeFirst();
         _consec = voice ? _consec + 1 : 0;
         if (_consec >= 3) {
           inSpeech = true;
