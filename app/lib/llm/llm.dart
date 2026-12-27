@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:longjs_linkhub/local_model.dart' as suite;
 import 'package:http/http.dart' as http;
 
 import '../core/settings.dart';
@@ -386,7 +387,17 @@ class LlmService {
     );
   }
 
-  LlmClient client(String role) => clientFor(providerFor(role));
+  bool _useSuite(String role) =>
+      !config(providerFor(role)).usable && !_useLocal(role) && suite.localEnabled;
+
+  LlmClient client(String role) {
+    if (!_useSuite(role)) return clientFor(providerFor(role));
+    return LlmClient(
+      spec: providerById('ollama')!, label: suite.localLabel,
+      baseUrl: suite.localBase, apiKey: '', model: suite.localModel,
+      timeout: const Duration(seconds: 120), clientFactory: clientFactory,
+    );
+  }
 
   LlmClient? fallback(String role) {
     final f = settings.str('llm.fallback_provider');
@@ -395,9 +406,10 @@ class LlmService {
   }
 
   /// 这个用途是否配置好（有 Key、有模型）。
-  bool ready(String role) => config(providerFor(role)).usable;
+  bool ready(String role) => config(providerFor(role)).usable || _useSuite(role);
 
   String describe(String role) {
+    if (_useSuite(role)) return suite.localLabel;
     final c = config(providerFor(role));
     return '${c.effectiveLabel}（${c.effectiveModel.isEmpty ? '未选模型' : c.effectiveModel}）';
   }
