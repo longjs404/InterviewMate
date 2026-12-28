@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:longjs_linkhub/model_card.dart';
 
 import '../../llm/llm.dart';
 import '../../llm/providers.dart';
@@ -64,6 +65,7 @@ class _LlmSectionState extends State<LlmSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const ModelCard(),
         const Hint('翻译每句话都会调用，建议选响应快的模型；回答和复盘可以选更强的模型。打 ✓ 的是已经填好 Key 和模型的服务商。'),
         const SizedBox(height: 6),
         ChoiceField(d, 'llm.translate_provider', '翻译 使用', roleOpts),

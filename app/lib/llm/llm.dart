@@ -395,7 +395,7 @@ class LlmService {
     return LlmClient(
       spec: providerById('ollama')!, label: suite.localLabel,
       baseUrl: suite.localBase, apiKey: '', model: suite.localModel,
-      timeout: const Duration(seconds: 120), clientFactory: clientFactory,
+      timeout: const Duration(seconds: 150), clientFactory: clientFactory ?? suite.localClient,
     );
   }
 
