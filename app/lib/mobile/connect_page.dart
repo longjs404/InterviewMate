@@ -101,7 +101,25 @@ class _ConnectPageState extends State<ConnectPage> {
       setState(() => _error = '这个二维码不是 InterviewMate 的连接码');
       return;
     }
-    await _connect(a);
+    if (a.port < 1 || a.port > 65535 || a.hosts.isEmpty || a.hosts.first.contains('/')) {
+      setState(() => _error = '请核对电脑地址和端口');
+      return;
+    }
+    setState(() {
+      _host.text = a.hosts.first;
+      _port.text = a.port.toString();
+      _token.text = a.token;
+      _error = '';
+    });
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: const Text('已填写电脑和端口'),
+      content: Text(a.label),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('仅填写')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('确认连接')),
+      ],
+    ));
+    if (ok == true && mounted) await _connect(a);
   }
 
   PcAddress? _manual() {
@@ -122,7 +140,7 @@ class _ConnectPageState extends State<ConnectPage> {
             style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
             onPressed: _connecting ? null : _scan,
             icon: const Icon(Icons.qr_code_scanner),
-            label: const Text('扫码连接', style: TextStyle(fontSize: 16)),
+            label: const Text('扫码填写地址和端口', style: TextStyle(fontSize: 16)),
           ),
           const SizedBox(height: 6),
           const Hint('电脑上打开 InterviewMate → 左边“手机” → 扫屏幕上的二维码。手机和电脑要连同一个 Wi-Fi。'),
